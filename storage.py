@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import threading
 from contextlib import closing
@@ -14,6 +15,7 @@ DATABASE_FILE = BASE_DIR / "data" / "copilot_logs.db"
 DEFAULT_SETTINGS = {
     "primary_model": "gpt-4o-mini",
     "fallback_model": "gpt-5.4-nano",
+    "fallback_model_callable_id": "gpt-5.4-nano",
     "timeout_seconds": 20,
     "fallback_enabled": True,
 }
@@ -32,7 +34,25 @@ def load_settings() -> Dict[str, Any]:
     with _settings_lock:
         with SETTINGS_FILE.open("r", encoding="utf-8") as settings_file:
             data = json.load(settings_file)
-    return {**DEFAULT_SETTINGS, **data}
+    settings = {**DEFAULT_SETTINGS, **data}
+    environment_values = {
+        "primary_model": os.getenv("PRIMARY_MODEL"),
+        "fallback_model": os.getenv("FALLBACK_MODEL"),
+        "fallback_model_callable_id": os.getenv("FALLBACK_MODEL_CALLABLE_ID"),
+    }
+    for key, value in environment_values.items():
+        if value is not None and value.strip():
+            settings[key] = value.strip()
+    if os.getenv("MODEL_TIMEOUT_SECONDS"):
+        settings["timeout_seconds"] = float(os.environ["MODEL_TIMEOUT_SECONDS"])
+    if os.getenv("FALLBACK_ENABLED"):
+        settings["fallback_enabled"] = os.environ["FALLBACK_ENABLED"].strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    return settings
 
 
 def save_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
@@ -40,6 +60,9 @@ def save_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
     normalized = {
         "primary_model": settings["primary_model"],
         "fallback_model": settings["fallback_model"],
+        "fallback_model_callable_id": settings.get(
+            "fallback_model_callable_id", settings["fallback_model"]
+        ),
         "timeout_seconds": settings["timeout_seconds"],
         "fallback_enabled": settings["fallback_enabled"],
     }

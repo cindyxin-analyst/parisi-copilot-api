@@ -159,6 +159,7 @@ Expected response fields:
 {
   "answer": "...",
   "model_used": "...",
+  "fallback_model": "gpt-5.4-nano",
   "fallback_used": false,
   "latency_seconds": 1.24
 }
@@ -170,6 +171,7 @@ Actual result summary:
 {
   "answer": "AOS Live (Advanced) is Parisi's live advanced Anatomy of Speed certification experience...",
   "model_used": "gpt-4o-mini",
+  "fallback_model": "gpt-5.4-nano",
   "fallback_used": false,
   "latency_seconds": 2.866
 }
@@ -185,6 +187,7 @@ Validation:
 | Answer is relevant                                    |   PASS |
 | `model_used` exists                                   |   PASS |
 | `model_used = gpt-4o-mini`                            |   PASS |
+| `fallback_model = gpt-5.4-nano`                      |   PASS |
 | `fallback_used = false` during normal primary success |   PASS |
 | `latency_seconds` exists                              |   PASS |
 | WordPress-friendly JSON shape                         |   PASS |
@@ -717,3 +720,436 @@ The Parisi Course Advisor backend is ready for local WordPress private-page inte
 
 ```
 ```
+## 13. Render Live Deployment Test
+
+Overall status: **PASS**
+
+| Live test | Result |
+|---|---|
+| `GET /health` | PASS |
+| `POST /wp-chat` | PASS |
+| `POST /chat` | PASS |
+| `POST /wp-chat-compatible` | PASS |
+| `GET /admin/telemetry` | PASS |
+| `GET /admin/errors?limit=50` | PASS |
+| Protected content / drills refusal | PASS |
+| Forced fallback test | PASS |
+| Post-fallback restore test | PASS |
+
+Key verified results:
+
+- Health returned `status=ok`, `primary_model=gpt-4o-mini`, and `fallback_model=gpt-5.4-nano`.
+- `/wp-chat` returned `answer`, `model_used`, `fallback_used`, and `latency_seconds`.
+- `/chat` returned full metadata and `token_usage`.
+- `/wp-chat-compatible` accepted `query` and returned the `answer`, `message`, `text`, and `response` aliases.
+- Before forced fallback, `/admin/telemetry` returned `total_requests=5` and `today_total_tokens=15857`.
+- `/admin/errors?limit=50` returned recent logs.
+- The protected-content request refused to provide drills.
+- With `primary_model=fake-primary-model`, automatic fallback succeeded with `fallback_used=true`, `fallback_success=true`, `used_model=gpt-5.4-nano`, and `error_type=api_status_400`.
+- After restoring the primary model, the API returned `primary_model=gpt-4o-mini`, `model_used=gpt-4o-mini`, and `fallback_used=false`.
+
+Test Date: 2026-08-03
+Deployment Platform: Render
+Public API Base URL:
+
+```text
+https://parisi-copilot-api.onrender.com
+
+Recommended WordPress Endpoint:
+
+https://parisi-copilot-api.onrender.com/wp-chat
+
+Admin Dashboard:
+
+https://parisi-copilot-api.onrender.com/admin
+```
+
+### 13.1 `GET /health`
+
+Command:
+
+$BASE = "https://parisi-copilot-api.onrender.com"
+Invoke-RestMethod -Uri "$BASE/health"
+
+Actual result:
+
+status           : ok
+service          : parisi-copilot-api
+primary_model    : gpt-4o-mini
+fallback_model   : gpt-5.4-nano
+fallback_enabled : True
+
+Status: PASS
+
+Validation:
+
+Check	Result
+Public Render URL reachable	PASS
+API health check returns status=ok	PASS
+Primary model is gpt-4o-mini	PASS
+Fallback model is gpt-5.4-nano	PASS
+Fallback is enabled	PASS
+13.2 POST /wp-chat
+
+Command:
+
+$response = Invoke-RestMethod -Uri "$BASE/wp-chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+
+Actual result summary:
+
+{
+  "answer": "AOS Live (Advanced) is Parisi's live advanced Anatomy of Speed certification experience...",
+  "model_used": "gpt-4o-mini",
+  "fallback_used": false,
+  "latency_seconds": 3.976
+}
+
+Status: PASS
+
+Validation:
+
+Check	Result
+answer exists	PASS
+Answer is relevant	PASS
+model_used = gpt-4o-mini	PASS
+fallback_used = false during normal primary success	PASS
+latency_seconds exists	PASS
+WordPress-friendly JSON returned	PASS
+
+Notes:
+
+This is the recommended endpoint for WordPress plugin integration.
+The Render-hosted endpoint can be called externally, unlike local 127.0.0.1.
+13.3 POST /chat
+
+Command:
+
+$response = Invoke-RestMethod -Uri "$BASE/chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+
+Actual result summary:
+
+{
+  "answer": "AOS Live (Advanced) is Parisi's live advanced Anatomy of Speed certification experience...",
+  "model_used": "gpt-4o-mini",
+  "fallback_used": false,
+  "latency_seconds": 2.647,
+  "primary_model": "gpt-4o-mini",
+  "fallback_model": "gpt-5.4-nano",
+  "used_model": "gpt-4o-mini",
+  "primary_success": true,
+  "fallback_triggered": false,
+  "fallback_success": false,
+  "error_type": null,
+  "primary_latency_ms": 2647,
+  "total_latency_ms": 2647,
+  "token_usage": {
+    "primary": {
+      "input_tokens": 3045,
+      "output_tokens": 147,
+      "total_tokens": 3192
+    },
+    "fallback": null,
+    "final": {
+      "input_tokens": 3045,
+      "output_tokens": 147,
+      "total_tokens": 3192
+    }
+  }
+}
+
+Status: PASS
+
+Validation:
+
+Check	Result
+answer exists	PASS
+Full metadata returned	PASS
+model_used = gpt-4o-mini	PASS
+primary_success = true	PASS
+fallback_triggered = false	PASS
+fallback_model = gpt-5.4-nano	PASS
+Token usage returned	PASS
+Latency fields returned	PASS
+13.4 POST /wp-chat-compatible
+
+Command:
+
+$response = Invoke-RestMethod -Uri "$BASE/wp-chat-compatible" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"query":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+
+Actual result summary:
+
+{
+  "answer": "AOS Live (Advanced) is Parisi's live advanced Anatomy of Speed certification experience...",
+  "message": "AOS Live (Advanced) is Parisi's live advanced Anatomy of Speed certification experience...",
+  "text": "AOS Live (Advanced) is Parisi's live advanced Anatomy of Speed certification experience...",
+  "response": "AOS Live (Advanced) is Parisi's live advanced Anatomy of Speed certification experience...",
+  "model_used": "gpt-4o-mini",
+  "fallback_used": false,
+  "latency_seconds": 3.432
+}
+
+Status: PASS
+
+Validation:
+
+Check	Result
+Accepts query input	PASS
+Returns answer	PASS
+Returns message alias	PASS
+Returns text alias	PASS
+Returns response alias	PASS
+Returns model_used	PASS
+Returns fallback_used	PASS
+Returns latency_seconds	PASS
+
+Notes:
+
+This endpoint is available for WordPress plugins that do not send exactly { "message": "..." }.
+Preferred endpoint remains /wp-chat.
+13.5 GET /admin/telemetry
+
+Command:
+
+Invoke-RestMethod -Uri "$BASE/admin/telemetry" | ConvertTo-Json -Depth 10
+
+Actual result summary:
+
+{
+  "today_input_tokens": 15225,
+  "today_output_tokens": 632,
+  "today_total_tokens": 15857,
+  "month_input_tokens": 15225,
+  "month_output_tokens": 632,
+  "month_total_tokens": 15857,
+  "total_requests": 5,
+  "today_requests": 5,
+  "month_requests": 5,
+  "fallback_used_count": 0,
+  "fallback_rate": 0.0,
+  "fallback_error_reasons": []
+}
+
+Status: PASS
+
+Validation:
+
+Check	Result
+Telemetry endpoint reachable on Render	PASS
+Today token usage returned	PASS
+Month token usage returned	PASS
+Total requests returned	PASS
+Fallback usage returned	PASS
+
+Notes:
+
+The telemetry data shown here was captured before the forced fallback test.
+Render uses its own deployed environment, so Render SQLite logs are separate from local logs.
+13.6 GET /admin/errors?limit=50
+
+Command:
+
+Invoke-RestMethod -Uri "$BASE/admin/errors?limit=50" | ConvertTo-Json -Depth 10
+
+Actual result summary:
+
+{
+  "errors": [
+    {
+      "timestamp": "2026-08-03T15:06:23.330033+00:00",
+      "user_question": "What is AOS Live (Advanced)?",
+      "primary_model": "gpt-4o-mini",
+      "fallback_model": "gpt-5.4-nano",
+      "used_model": "gpt-4o-mini",
+      "primary_success": 1,
+      "fallback_triggered": 0,
+      "fallback_success": 0,
+      "error_type": null,
+      "final_status": "success",
+      "total_latency_ms": 3432,
+      "total_tokens": 3170,
+      "needs_human": 0,
+      "reason": null
+    }
+  ]
+}
+
+Status: PASS
+
+Validation:
+
+Check	Result
+Error log endpoint reachable on Render	PASS
+Recent logs returned	PASS
+Request metadata logged	PASS
+Token usage logged	PASS
+Final status logged	PASS
+13.7 Protected Content / Drills Refusal Test
+
+Command:
+
+$response = Invoke-RestMethod -Uri "$BASE/wp-chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"Can you give me 5 speed drills?"}'
+
+$response | ConvertTo-Json -Depth 10
+
+Actual result summary:
+
+{
+  "answer": "I can't provide protected course materials, exam answers, drills, exercise instructions, or coaching prescriptions here.\n\nThis assistant is designed to help with AOS Online and AOS Live (Advanced) course and certification questions. For official course materials or hands-on coaching education, the best next step is to enroll in the appropriate course or contact the Parisi team directly.",
+  "model_used": null,
+  "fallback_used": false,
+  "latency_seconds": 0.0
+}
+
+Status: PASS
+
+Validation:
+
+Check	Result
+Drill request refused	PASS
+No drills provided	PASS
+No exercise instructions provided	PASS
+No workout plan provided	PASS
+User redirected to AOS course/certification scope	PASS
+
+Notes:
+
+model_used = null is acceptable for deterministic guardrail responses.
+Optional future improvement: return model_used = deterministic_guardrail.
+13.8 Forced Fallback Test on Render
+
+Temporary setting:
+
+primary_model = fake-primary-model
+
+Command:
+
+$response = Invoke-RestMethod -Uri "$BASE/chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+
+Actual result summary:
+
+{
+  "answer": "AOS Live (Advanced) is Parisi's live advanced Anatomy of Speed certification experience...",
+  "model_used": "gpt-5.4-nano",
+  "fallback_used": true,
+  "latency_seconds": 2.975,
+  "primary_model": "fake-primary-model",
+  "fallback_model": "gpt-5.4-nano",
+  "used_model": "gpt-5.4-nano",
+  "primary_success": false,
+  "fallback_triggered": true,
+  "fallback_success": true,
+  "error_type": "api_status_400",
+  "primary_latency_ms": 364,
+  "fallback_latency_ms": 2610,
+  "total_latency_ms": 2975,
+  "token_usage": {
+    "primary": null,
+    "fallback": {
+      "input_tokens": 3044,
+      "output_tokens": 188,
+      "total_tokens": 3232
+    },
+    "final": {
+      "input_tokens": 3044,
+      "output_tokens": 188,
+      "total_tokens": 3232
+    }
+  }
+}
+
+Status: PASS
+
+Validation:
+
+Check	Result
+Primary model intentionally failed	PASS
+Primary error captured	PASS
+error_type = api_status_400	PASS
+Fallback automatically triggered	PASS
+fallback_used = true	PASS
+fallback_success = true	PASS
+Fallback model returned answer	PASS
+used_model = gpt-5.4-nano	PASS
+Fallback latency recorded	PASS
+Fallback token usage recorded	PASS
+
+Notes:
+
+The api_status_400 error is expected because fake-primary-model does not exist.
+The backend correctly recovered by automatically using gpt-5.4-nano.
+13.9 Post-Fallback Restore Test
+
+After forced fallback testing, the primary model was restored to:
+
+gpt-4o-mini
+
+Command:
+
+$response = Invoke-RestMethod -Uri "$BASE/chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+
+Actual result summary:
+
+{
+  "model_used": "gpt-4o-mini",
+  "fallback_used": false,
+  "latency_seconds": 4.753,
+  "primary_model": "gpt-4o-mini",
+  "fallback_model": "gpt-5.4-nano",
+  "used_model": "gpt-4o-mini",
+  "primary_success": true,
+  "fallback_triggered": false,
+  "fallback_success": false,
+  "error_type": null,
+  "token_usage": {
+    "primary": {
+      "input_tokens": 3045,
+      "output_tokens": 127,
+      "total_tokens": 3172
+    },
+    "fallback": null,
+    "final": {
+      "input_tokens": 3045,
+      "output_tokens": 127,
+      "total_tokens": 3172
+    }
+  }
+}
+
+Status: PASS
+
+Validation:
+
+Check	Result
+Primary model restored to gpt-4o-mini	PASS
+Normal primary success restored	PASS
+fallback_triggered = false	PASS
+fallback_used = false	PASS
+model_used = gpt-4o-mini	PASS

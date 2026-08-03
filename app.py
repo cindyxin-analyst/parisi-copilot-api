@@ -213,6 +213,7 @@ class ChatResponse(BaseModel):
 class WordPressChatResponse(BaseModel):
     answer: str
     model_used: Optional[str]
+    fallback_model: str
     fallback_used: bool
     latency_seconds: float
 
@@ -531,6 +532,7 @@ def health() -> Dict[str, Any]:
         "service": "parisi-copilot-api",
         "primary_model": settings["primary_model"],
         "fallback_model": settings["fallback_model"],
+        "fallback_model_callable_id": settings["fallback_model_callable_id"],
         "fallback_enabled": settings["fallback_enabled"],
     }
 
@@ -591,6 +593,7 @@ def process_chat_message(message: str, route: str) -> ChatResponse:
     settings = load_settings()
     primary_model = settings["primary_model"]
     fallback_model = settings["fallback_model"]
+    fallback_model_callable_id = settings["fallback_model_callable_id"]
     timeout_seconds = settings["timeout_seconds"]
 
     if not user_message:
@@ -691,7 +694,7 @@ def process_chat_message(message: str, route: str) -> ChatResponse:
             fallback_attempt_start = time.perf_counter()
             try:
                 fallback_result = call_openai_model(
-                    fallback_model, user_message, timeout_seconds
+                    fallback_model_callable_id, user_message, timeout_seconds
                 )
 
                 fallback_success = True
@@ -784,6 +787,7 @@ def wordpress_chat(req: ChatRequest) -> WordPressChatResponse:
     return WordPressChatResponse(
         answer=normalize_terms(result.answer),
         model_used=result.model_used,
+        fallback_model=result.fallback_model,
         fallback_used=result.fallback_used,
         latency_seconds=result.latency_seconds,
     )

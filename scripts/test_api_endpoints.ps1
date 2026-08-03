@@ -68,7 +68,7 @@ Invoke-ApiTest "POST /chat" "POST" "/chat" $chatHeaders $body -Validate {
 Invoke-ApiTest "POST /wp-chat" "POST" "/wp-chat" $chatHeaders $body -Validate {
     param($r)
     $fields = @($r.PSObject.Properties.Name)
-    $simplified = @("answer", "model_used", "fallback_used", "latency_seconds") | ForEach-Object { $fields -contains $_ }
+    $simplified = @("answer", "model_used", "fallback_model", "fallback_used", "latency_seconds") | ForEach-Object { $fields -contains $_ }
     @{ Passed = (-not [string]::IsNullOrWhiteSpace($r.answer) -and ($simplified -notcontains $false)); Notes = "WordPress fields present=$($simplified -notcontains $false)" }
 }
 Invoke-ApiTest "GET /admin/telemetry" "GET" "/admin/telemetry" $adminHeaders -Validate {
