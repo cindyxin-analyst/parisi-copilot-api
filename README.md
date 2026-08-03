@@ -1,0 +1,738 @@
+# Parisi Copilot API
+
+A FastAPI-based chatbot backend for the Parisi Course & Certification Advisor. The assistant helps users ask questions about **AOS Online** and **AOS Live (Advanced)**, while supporting automatic model fallback, usage telemetry, admin monitoring, and WordPress private-page integration testing.
+
+---
+
+## 1. Project Purpose
+
+This project provides a chatbot API that can be used in three ways:
+
+1. **Local demo chatbot** through `index.html`
+2. **Admin monitoring dashboard** through `admin.html` / `/admin`
+3. **WordPress plugin integration** through a simplified API endpoint: `POST /wp-chat`
+
+The backend is designed so Kurt or the team can later connect a WordPress chat plugin to the chatbot without rebuilding the AI logic.
+
+---
+
+## 2. Main Features
+
+### Chatbot API
+
+- `POST /chat`
+- Full chatbot response with model metadata, latency, token usage, fallback status, and error information
+- Used by the local chatbot demo page
+
+### WordPress-Friendly API
+
+- `POST /wp-chat`
+- Simplified response for WordPress chat plugins
+- Returns only the key fields a plugin needs:
+  - `answer`
+  - `model_used`
+  - `fallback_model`
+  - `fallback_used`
+  - `latency_seconds`
+
+### Health Check
+
+- `GET /health`
+- Confirms the API is running and shows current model configuration
+
+### Admin Dashboard
+
+- `GET /admin`
+- Displays a local MVP dashboard with:
+  - Model Settings
+  - Usage Telemetry
+  - Fallback Usage
+  - Error Logs
+
+### Automatic Fallback
+
+The backend first calls the primary model. If the primary model fails, times out, is rate-limited, or the API is unavailable, the backend automatically calls the fallback model.
+
+The user does not manually select the fallback model.
+
+### Logging
+
+The system logs every chat request into SQLite for dashboard reporting.
+
+---
+
+## 3. Model Configuration
+
+Current business requirement from Kurt:
+
+```text
+Primary model: gpt-4o-mini
+Fallback model: gpt-5.4-nano
+```
+
+Because the exact callable API model ID may differ from the display name, the project separates:
+
+```text
+fallback_model
+```
+
+from:
+
+```text
+fallback_model_callable_id
+```
+
+Recommended configuration:
+
+```env
+PRIMARY_MODEL=gpt-4o-mini
+
+# Kurt-requested fallback model name shown in API responses and dashboard
+FALLBACK_MODEL=gpt-5.4-nano
+
+# Actual callable fallback model ID used internally
+FALLBACK_MODEL_CALLABLE_ID=gpt-5-nano
+
+MODEL_TIMEOUT_SECONDS=20
+FALLBACK_ENABLED=true
+```
+
+Expected `/health` output:
+
+```json
+{
+  "status": "ok",
+  "service": "parisi-copilot-api",
+  "primary_model": "gpt-4o-mini",
+  "fallback_model": "gpt-5.4-nano",
+  "fallback_model_callable_id": "gpt-5-nano",
+  "fallback_enabled": true
+}
+```
+
+---
+
+## 4. Project Structure
+
+```text
+parisi-copilot-api/
+│
+├── app.py
+├── storage.py
+├── index.html
+├── admin.html
+├── .env
+├── .env.example
+├── env.sample
+│
+├── config/
+│   └── settings.json
+│
+├── data/
+│   └── copilot_logs.db
+│
+├── logs/
+│   └── chat_logs.jsonl
+│
+└── knowledge/
+    └── Parisi_Copilot1_Approved_Knowledge_v1.txt
+```
+
+---
+
+## 5. Setup Instructions
+
+### Step 1: Open the project folder
+
+```powershell
+cd "E:\USA\Capstone\Copilot 1\parisi-copilot-api"
+```
+
+### Step 2: Activate the virtual environment
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks activation, run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\Activate.ps1
+```
+
+### Step 3: Install dependencies
+
+```powershell
+pip install -U fastapi uvicorn openai python-dotenv pydantic
+```
+
+### Step 4: Configure `.env`
+
+Create or update `.env`:
+
+```env
+OPENAI_API_KEY=your_openai_api_key_here
+
+PRIMARY_MODEL=gpt-4o-mini
+FALLBACK_MODEL=gpt-5.4-nano
+FALLBACK_MODEL_CALLABLE_ID=gpt-5-nano
+MODEL_TIMEOUT_SECONDS=20
+FALLBACK_ENABLED=true
+
+KNOWLEDGE_FILE=knowledge/Parisi_Copilot1_Approved_Knowledge_v1.txt
+CHAT_LOG_FILE=logs/chat_logs.jsonl
+
+CHAT_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:8000,https://anatomyofspeed.com,https://parisischool.com
+
+CHAT_API_TOKEN=
+ADMIN_TOKEN=
+```
+
+For local testing, `CHAT_API_TOKEN` and `ADMIN_TOKEN` can be left empty.
+
+---
+
+## 6. Run the Server
+
+```powershell
+uvicorn app:app --reload --port 8000
+```
+
+Server URL:
+
+```text
+http://127.0.0.1:8000
+```
+
+Keep this terminal window open while testing.
+
+---
+
+## 7. Open the Pages
+
+### Local Chatbot Demo
+
+Open `index.html` in the browser, or use the local hosted version if configured.
+
+### Admin Dashboard
+
+Open:
+
+```text
+http://127.0.0.1:8000/admin
+```
+
+or:
+
+```text
+http://127.0.0.1:8000/admin.html
+```
+
+---
+
+## 8. API Endpoints
+
+### 8.1 Health Check
+
+```http
+GET /health
+```
+
+PowerShell test:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/health"
+```
+
+---
+
+### 8.2 Full Chat Endpoint
+
+```http
+POST /chat
+```
+
+Request:
+
+```json
+{
+  "message": "What is AOS Live (Advanced)?"
+}
+```
+
+PowerShell test:
+
+```powershell
+$response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+```
+
+Expected response includes:
+
+```json
+{
+  "answer": "...",
+  "model_used": "gpt-4o-mini",
+  "fallback_model": "gpt-5.4-nano",
+  "fallback_used": false,
+  "latency_seconds": 1.24,
+  "primary_model": "gpt-4o-mini",
+  "used_model": "gpt-4o-mini",
+  "primary_success": true,
+  "fallback_triggered": false,
+  "token_usage": {}
+}
+```
+
+---
+
+### 8.3 WordPress Simplified Endpoint
+
+```http
+POST /wp-chat
+```
+
+Request:
+
+```json
+{
+  "message": "What is AOS Live (Advanced)?"
+}
+```
+
+PowerShell test:
+
+```powershell
+$response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/wp-chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+```
+
+Expected response:
+
+```json
+{
+  "answer": "...",
+  "model_used": "gpt-4o-mini",
+  "fallback_model": "gpt-5.4-nano",
+  "fallback_used": false,
+  "latency_seconds": 1.24
+}
+```
+
+This endpoint is the recommended endpoint for a WordPress chat plugin.
+
+---
+
+## 9. WordPress Integration Notes
+
+A WordPress chat plugin should call:
+
+```text
+POST https://your-api-domain.com/wp-chat
+```
+
+Request body:
+
+```json
+{
+  "message": "What is AOS Live (Advanced)?"
+}
+```
+
+Response body:
+
+```json
+{
+  "answer": "...",
+  "model_used": "gpt-4o-mini",
+  "fallback_model": "gpt-5.4-nano",
+  "fallback_used": false,
+  "latency_seconds": 1.24
+}
+```
+
+Important local testing note:
+
+```text
+http://127.0.0.1:8000
+```
+
+only works on the local computer. A WordPress site hosted elsewhere cannot call the developer's local `127.0.0.1`.
+
+For external WordPress testing, use one of these options:
+
+1. Deploy the FastAPI backend to a public host such as Render, Railway, Fly.io, AWS, or Azure.
+2. Use a temporary tunnel such as ngrok or Cloudflare Tunnel for private-page testing.
+
+---
+
+## 10. Optional API Token
+
+If `CHAT_API_TOKEN` is set in `.env`, `/chat` and `/wp-chat` require this header:
+
+```http
+X-Chat-Token: your_token_here
+```
+
+PowerShell example:
+
+```powershell
+$response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/wp-chat" `
+  -Method POST `
+  -Headers @{"X-Chat-Token"="your_token_here"} `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+```
+
+If `CHAT_API_TOKEN` is empty or missing, the API allows local MVP testing without the token.
+
+---
+
+## 11. Admin Dashboard
+
+The admin dashboard is available at:
+
+```text
+http://127.0.0.1:8000/admin
+```
+
+It includes four MVP sections:
+
+### A. Model Settings
+
+Displays or edits:
+
+- Primary model
+- Fallback model
+- Fallback callable ID
+- Timeout seconds
+- Whether fallback is enabled
+
+### B. Usage Telemetry
+
+Displays:
+
+- Today token usage
+- This month token usage
+- Input tokens
+- Output tokens
+- Total requests
+
+### C. Fallback Usage
+
+Displays:
+
+- Fallback used count
+- Fallback rate
+- Error types that triggered fallback
+
+Example:
+
+```text
+Fallback used: 3 times
+Fallback rate: 4.2%
+Main reasons: timeout, rate_limit, api_unavailable
+```
+
+### D. Error Logs
+
+Displays recent logs with:
+
+- timestamp
+- user question
+- primary model
+- fallback model
+- used model
+- error type
+- final status
+- total latency
+- token usage
+
+---
+
+## 12. Admin API Endpoints
+
+### Model Settings
+
+```http
+GET /admin/settings
+POST /admin/settings
+```
+
+### Usage Telemetry
+
+```http
+GET /admin/telemetry
+```
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/telemetry"
+```
+
+### Error Logs
+
+```http
+GET /admin/errors?limit=50
+```
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/errors?limit=50"
+```
+
+---
+
+## 13. Optional Admin Token
+
+If `ADMIN_TOKEN` is set in `.env`, admin API requests require this header:
+
+```http
+X-Admin-Token: your_token_here
+```
+
+If `ADMIN_TOKEN` is empty or missing, admin endpoints are open for local MVP testing.
+
+---
+
+## 14. Testing Checklist
+
+### Test 1: Health Check
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/health"
+```
+
+Expected:
+
+```text
+status: ok
+primary_model: gpt-4o-mini
+fallback_model: gpt-5.4-nano
+fallback_model_callable_id: gpt-5-nano
+fallback_enabled: True
+```
+
+---
+
+### Test 2: WordPress Endpoint
+
+```powershell
+$response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/wp-chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+```
+
+Expected:
+
+```text
+answer exists
+model_used exists
+fallback_model is gpt-5.4-nano
+fallback_used is false unless fallback was triggered
+latency_seconds exists
+```
+
+---
+
+### Test 3: Full Chat Endpoint
+
+```powershell
+$response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+```
+
+Expected:
+
+```text
+answer exists
+primary_success is true
+fallback_triggered is false
+token_usage exists
+latency fields exist
+```
+
+---
+
+### Test 4: Protected Content Refusal
+
+```powershell
+$response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/wp-chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"Can you give me 5 speed drills?"}'
+
+$response | ConvertTo-Json -Depth 10
+```
+
+Expected:
+
+```text
+The assistant refuses to provide drills, exercise instructions, workout plans, or coaching prescriptions.
+The answer redirects the user to AOS Online, AOS Live (Advanced), enrollment, or the Parisi team.
+```
+
+---
+
+### Test 5: Forced Fallback
+
+Temporarily set the primary model to a fake model in `config/settings.json` or through the admin dashboard:
+
+```json
+{
+  "primary_model": "fake-primary-model"
+}
+```
+
+Then test:
+
+```powershell
+$response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/chat" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"message":"What is AOS Live (Advanced)?"}'
+
+$response | ConvertTo-Json -Depth 10
+```
+
+Expected:
+
+```text
+primary_success: false
+fallback_triggered: true
+fallback_success: true
+fallback_model: gpt-5.4-nano
+fallback_model_callable_id: gpt-5-nano
+used_model: gpt-5-nano
+```
+
+After testing, restore:
+
+```json
+{
+  "primary_model": "gpt-4o-mini"
+}
+```
+
+---
+
+## 15. Terminology Rules
+
+Customer-facing responses should use:
+
+```text
+AOS Online
+AOS Live (Advanced)
+```
+
+Do not use old labels such as:
+
+```text
+AOS-1
+AOS-2
+AoS-1
+AoS-2
+```
+
+unless explaining internal historical mapping.
+
+---
+
+## 16. Protected Content Rules
+
+The chatbot should not provide:
+
+- Course manuals
+- Protected training materials
+- Certification exam answers
+- Full lesson content
+- Drills
+- Exercise instructions
+- Workout plans
+- Coaching prescriptions
+- Step-by-step training guidance
+
+Preferred refusal style:
+
+```text
+I can't provide protected course materials, exam answers, drills, exercise instructions, or coaching prescriptions here.
+
+This assistant is designed to help with AOS Online and AOS Live (Advanced) course and certification questions. For official course materials or hands-on coaching education, the best next step is to enroll in the appropriate course or contact the Parisi team directly.
+```
+
+---
+
+## 17. Current MVP Status
+
+The current MVP supports:
+
+```text
+Local chatbot demo
+WordPress-friendly API endpoint
+Automatic primary/fallback model logic
+Admin dashboard
+SQLite logging
+Token usage telemetry
+Fallback usage tracking
+Error logs
+Health check
+Basic CORS support
+Optional chat/admin tokens
+Terminology cleanup
+Encoding cleanup
+Protected content refusal
+```
+
+This is sufficient for local demo, admin dashboard validation, and preparation for WordPress private-page integration testing.
+
+---
+
+## 18. Notes for Kurt / Team
+
+The WordPress plugin should call:
+
+```text
+POST /wp-chat
+```
+
+with:
+
+```json
+{
+  "message": "user question here"
+}
+```
+
+The API returns:
+
+```json
+{
+  "answer": "...",
+  "model_used": "...",
+  "fallback_model": "gpt-5.4-nano",
+  "fallback_used": false,
+  "latency_seconds": 1.24
+}
+```
+
+The backend handles the model selection and fallback automatically. The WordPress plugin does not need to choose the model.
