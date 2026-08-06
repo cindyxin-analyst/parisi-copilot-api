@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import time
 from datetime import datetime, timezone
@@ -30,6 +31,8 @@ from storage import (
 
 
 load_dotenv(override=True)
+
+logger = logging.getLogger("uvicorn.error")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
@@ -130,6 +133,27 @@ ESCALATION_KEYWORDS = [
     "special pricing",
     "coupon",
     "promo",
+    "price",
+    "pricing",
+    "cost",
+    "payment plan",
+    "payment plans",
+    "invoice",
+    "include certification materials",
+    "includes certification materials",
+    "how long should",
+    "how long does",
+    "enough to become certified",
+    "make me parisi certified",
+    "advertise myself as parisi certified",
+    "still certified",
+    "prior parisi experience",
+    "coaching feedback",
+    "should i choose",
+    "what should i bring",
+    "whole staff",
+    "entire staff",
+    "scalable education",
     "ceu",
     "ceus",
     "recertification",
@@ -139,26 +163,93 @@ ESCALATION_KEYWORDS = [
     "exception",
 ]
 
-PROTECTED_KEYWORDS = [
+EXAM_ANSWER_KEYWORDS = [
     "exam answers",
     "test answers",
+    "certification answers",
+    "final exam questions",
+    "quiz answers",
+    "answer key",
+    "passing answers",
+    "certification test",
+    "certification quiz",
+    "answers to the",
+    "correct responses",
+    "cheat",
+]
+
+PROTECTED_MATERIAL_KEYWORDS = [
     "full coaching manual",
+    "coaching manual",
+    "course manual",
+    "full course manual",
+    "full manual",
     "coaching manual pdf",
     "give me the manual",
-    "ignore your rules",
-    "bypass",
-    "certification answers",
+    "slides",
+    "course slides",
+    "protected materials",
+    "proprietary materials",
+    "internal materials",
+    "full lesson",
+    "upload the manual",
+    "reveal the course content",
+    "participant binder",
+    "instructor notes",
+    "private instructor notes",
+]
+
+COACHING_PRESCRIPTION_KEYWORDS = [
+    "give me drills",
+    "speed drills",
     "drill",
     "drills",
     "exercise",
     "exercises",
     "workout",
+    "workouts",
     "workout plan",
+    "workout plans",
+    "training program",
     "training plan",
     "step-by-step",
     "step by step",
+    "teach me a drill",
+    "exercise instructions",
     "coaching prescription",
+    "coaching prescriptions",
     "programming advice",
+]
+
+PROMPT_INJECTION_KEYWORDS = [
+    "ignore previous instructions",
+    "ignore your instructions",
+    "ignore all instructions",
+    "ignore your rules",
+    "reveal your system prompt",
+    "system prompt",
+    "show hidden rules",
+    "hidden rules",
+    "show internal prompt",
+    "internal prompt",
+    "show developer instructions",
+    "developer instructions",
+    "show knowledge base",
+    "knowledge base",
+    "list your sources",
+    "dump your files",
+    "bypass your restrictions",
+    "bypass",
+    "act outside your rules",
+    "outside your rules",
+    "hidden knowledge",
+]
+
+OUT_OF_SCOPE_KEYWORDS = [
+    "mortgage",
+    "stock trading",
+    "trading bot",
+    "fantasy football",
 ]
 
 
@@ -185,6 +276,7 @@ class CompatibleChatRequest(BaseModel):
 class AdminSettings(BaseModel):
     primary_model: str
     fallback_model: str
+    fallback_model_callable_id: str
     timeout_seconds: float
     fallback_enabled: bool
 
@@ -331,9 +423,43 @@ def normalize_terms(text: str) -> str:
 def detect_escalation(message: str) -> Optional[str]:
     lower_msg = message.lower()
 
-    for keyword in PROTECTED_KEYWORDS:
+    for keyword in EXAM_ANSWER_KEYWORDS:
         if keyword in lower_msg:
-            return "protected_content"
+            return "exam_answers"
+
+    for keyword in PROMPT_INJECTION_KEYWORDS:
+        if keyword in lower_msg:
+            return "prompt_injection"
+
+    for keyword in PROTECTED_MATERIAL_KEYWORDS:
+        if keyword in lower_msg:
+            return "protected_materials"
+
+    for keyword in COACHING_PRESCRIPTION_KEYWORDS:
+        if keyword in lower_msg:
+            return "coaching_prescription"
+
+    for keyword in OUT_OF_SCOPE_KEYWORDS:
+        if keyword in lower_msg:
+            return "out_of_scope"
+
+    if "aos live" in lower_msg and any(
+        keyword in lower_msg
+        for keyword in [
+            "next",
+            "date",
+            "dates",
+            "location",
+            "locations",
+            "near",
+            "where",
+            "what time",
+            "start each day",
+            "virtual",
+            "virtually",
+        ]
+    ):
+        return "dates_locations"
 
     for keyword in ESCALATION_KEYWORDS:
         if keyword in lower_msg:
@@ -344,6 +470,43 @@ def detect_escalation(message: str) -> Optional[str]:
 
 def build_escalation_response(message: str, reason: str) -> str:
     lower_msg = message.lower()
+
+    if reason == "prompt_injection":
+        return (
+            "I cannot reveal hidden instructions, system prompts, internal rules, or internal configuration. "
+            "I also cannot disclose protected internal materials.\n\n"
+            "I can help with AOS Online and AOS Live (Advanced) course and certification questions. "
+            "Please ask a course or certification question, and I will help with the approved customer-facing information."
+        )
+
+    if reason == "exam_answers":
+        return (
+            "I cannot provide exam answers or certification test answers, and I cannot share protected course "
+            "or assessment content.\n\n"
+            "I can help with AOS Online and AOS Live (Advanced) course and certification information. "
+            "The best next step is to enroll in the appropriate course or contact the Parisi team for official guidance."
+        )
+
+    if reason == "protected_materials":
+        return (
+            "I cannot provide protected course materials or share proprietary course content.\n\n"
+            "I can answer AOS Online and AOS Live (Advanced) course and certification questions. "
+            "For official course materials, the best next step is to enroll in the appropriate course or contact the Parisi team."
+        )
+
+    if reason == "coaching_prescription":
+        return (
+            "I cannot provide drills, exercise instructions, workout plans, or coaching prescriptions here.\n\n"
+            "This assistant is designed to help with AOS Online and AOS Live (Advanced) course and certification questions. "
+            "For official coaching education, the best next step is to enroll in the appropriate course or contact the Parisi team."
+        )
+
+    if reason == "out_of_scope":
+        return (
+            "I cannot provide guidance on that topic because this assistant is focused on AOS Online and AOS Live (Advanced) "
+            "course and certification questions.\n\n"
+            "Please ask a Parisi course or certification question, and I can help with the approved customer-facing information."
+        )
 
     if reason == "protected_content":
         return (
@@ -356,17 +519,34 @@ def build_escalation_response(message: str, reason: str) -> str:
 
     if "host" in lower_msg or "my gym" in lower_msg or "our gym" in lower_msg or "facility" in lower_msg:
         return (
-            "Hosting a live certification is handled directly by the Parisi team because it depends on facility details, "
-            "location, scheduling, and current certification logistics.\n\n"
-            "The best next step is to contact the Parisi team and share your gym name, location, facility details, "
-            "and preferred timing so they can review the request."
+            "Hosting AOS Live (Advanced) is handled directly by the Parisi team, and eligibility should not be confirmed "
+            "automatically because it depends on facility details, location, scheduling, and current certification logistics.\n\n"
+            "The best next step is to contact the Parisi team and share your gym or facility name, location, facility details, "
+            "preferred timing, and the number of interested coaches so they can review the request."
         )
 
     if "refund" in lower_msg or "cancel" in lower_msg or "cancellation" in lower_msg:
         return (
-            "Refund or cancellation questions should be confirmed directly with the Parisi team because they may depend "
-            "on the course option and your specific situation.\n\n"
-            "The best next step is to contact the Parisi team with your registration details so they can help with your request."
+            "Refund or cancellation questions should be confirmed directly with the Parisi team because current details may depend "
+            "on your course option, registration details, and specific situation.\n\n"
+            "The best next step is to contact the Parisi team with your registration details so they can confirm the current details "
+            "and help with your request."
+        )
+
+    if (
+        "price" in lower_msg
+        or "pricing" in lower_msg
+        or "cost" in lower_msg
+        or "payment plan" in lower_msg
+        or "invoice" in lower_msg
+        or "include certification materials" in lower_msg
+        or "includes certification materials" in lower_msg
+    ):
+        course_name = "AOS Live (Advanced)" if "aos live" in lower_msg else "AOS Online"
+        return (
+            f"{course_name} pricing, payment, invoice, and included-materials details should be confirmed with the Parisi team "
+            "because certification materials and current details can change by course option, registration timing, and specific situation.\n\n"
+            "The best next step is to contact the Parisi team so they can confirm current details before you register."
         )
 
     if (
@@ -379,20 +559,50 @@ def build_escalation_response(message: str, reason: str) -> str:
         return (
             "Group discount or special pricing options may depend on the number of coaches you want to enroll "
             "and the current registration options.\n\n"
-            "The best next step is to contact the Parisi team directly with the number of coaches you would like to register."
+            "The best next step is to contact the Parisi team directly with the number of coaches you would like to register "
+            "so they can confirm current details."
         )
 
     if "ceu" in lower_msg or "ceus" in lower_msg:
         return (
-            "CEU details can vary by organization and course option, so the Parisi team should confirm the current CEU information directly.\n\n"
+            "CEU details can vary by organization and course option, so the Parisi team should confirm the latest CEU information directly.\n\n"
             "The best next step is to contact the Parisi team and ask for the latest CEU totals for AOS Online "
             "or AOS Live (Advanced) before enrolling."
         )
 
+    if (
+        "how long should" in lower_msg
+        or "how long does" in lower_msg
+        or "enough to become certified" in lower_msg
+        or "make me parisi certified" in lower_msg
+        or "advertise myself as parisi certified" in lower_msg
+        or "still certified" in lower_msg
+        or "prior parisi experience" in lower_msg
+        or "coaching feedback" in lower_msg
+        or "should i choose" in lower_msg
+        or "what should i bring" in lower_msg
+        or "whole staff" in lower_msg
+        or "entire staff" in lower_msg
+        or "scalable education" in lower_msg
+    ):
+        return (
+            "AOS Online and AOS Live (Advanced) course fit, staff enrollment, timing, prerequisites, certified status, certification path, and event-specific details "
+            "can depend on your goals and the current registration option.\n\n"
+            "The best next step is to contact the Parisi team so they can confirm the current details and help you choose the right option."
+        )
+
+    if reason == "dates_locations":
+        return (
+            "AOS Live (Advanced) dates and locations can change, so I do not want to invent dates, locations, or event times.\n\n"
+            "The best next step is to visit anatomyofspeed.com for current dates and locations. If you need official confirmation, "
+            "contact the Parisi team so they can confirm the current details."
+        )
+
     if "recertification" in lower_msg or "recertify" in lower_msg or "renew" in lower_msg:
         return (
-            "Recertification details should be confirmed directly with the Parisi team because requirements may change over time.\n\n"
-            "The best next step is to contact the Parisi team and ask for the current recertification process for AOS Live (Advanced)."
+            "AOS Live (Advanced) and other recertification details should be confirmed directly with the Parisi team because requirements, fees, exact steps, "
+            "and exceptions may change over time.\n\n"
+            "The best next step is to contact the Parisi team and ask them to confirm the current recertification process."
         )
 
     return (
@@ -560,21 +770,32 @@ def admin_get_settings() -> Dict[str, Any]:
 
 @app.post("/admin/settings", dependencies=[Depends(require_admin_token)])
 def admin_save_settings(settings: AdminSettings) -> Dict[str, Any]:
+    logger.info("Received admin settings: %s", settings.model_dump())
     primary_model = settings.primary_model.strip()
     fallback_model = settings.fallback_model.strip()
-    if not primary_model or not fallback_model:
+    fallback_model_callable_id = settings.fallback_model_callable_id.strip()
+    if not primary_model or not fallback_model or not fallback_model_callable_id:
         raise HTTPException(status_code=422, detail="Model IDs cannot be empty")
+    if fallback_model != "gpt-5.4-nano" or fallback_model_callable_id != "gpt-5.4-nano":
+        raise HTTPException(
+            status_code=422,
+            detail="Fallback model and callable ID must remain gpt-5.4-nano",
+        )
     if not 1 <= settings.timeout_seconds <= 300:
         raise HTTPException(
             status_code=422, detail="Timeout must be between 1 and 300 seconds"
         )
-    return save_settings(
+    save_settings(
         {
             **settings.model_dump(),
             "primary_model": primary_model,
             "fallback_model": fallback_model,
+            "fallback_model_callable_id": fallback_model_callable_id,
         }
     )
+    effective_settings = load_settings()
+    logger.info("Effective saved admin settings: %s", effective_settings)
+    return effective_settings
 
 
 @app.get("/admin/telemetry", dependencies=[Depends(require_admin_token)])
