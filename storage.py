@@ -26,7 +26,25 @@ _settings_lock = threading.Lock()
 def ensure_settings_file() -> None:
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     if not SETTINGS_FILE.exists():
-        save_settings(DEFAULT_SETTINGS)
+        initial_settings = dict(DEFAULT_SETTINGS)
+        environment_values = {
+            "primary_model": os.getenv("PRIMARY_MODEL"),
+            "fallback_model": os.getenv("FALLBACK_MODEL"),
+            "fallback_model_callable_id": os.getenv("FALLBACK_MODEL_CALLABLE_ID"),
+        }
+        for key, value in environment_values.items():
+            if value is not None and value.strip():
+                initial_settings[key] = value.strip()
+        if os.getenv("MODEL_TIMEOUT_SECONDS"):
+            initial_settings["timeout_seconds"] = float(
+                os.environ["MODEL_TIMEOUT_SECONDS"]
+            )
+        if os.getenv("FALLBACK_ENABLED"):
+            initial_settings["fallback_enabled"] = (
+                os.environ["FALLBACK_ENABLED"].strip().lower()
+                in {"1", "true", "yes", "on"}
+            )
+        save_settings(initial_settings)
 
 
 def load_settings() -> Dict[str, Any]:
@@ -34,25 +52,7 @@ def load_settings() -> Dict[str, Any]:
     with _settings_lock:
         with SETTINGS_FILE.open("r", encoding="utf-8") as settings_file:
             data = json.load(settings_file)
-    settings = {**DEFAULT_SETTINGS, **data}
-    environment_values = {
-        "primary_model": os.getenv("PRIMARY_MODEL"),
-        "fallback_model": os.getenv("FALLBACK_MODEL"),
-        "fallback_model_callable_id": os.getenv("FALLBACK_MODEL_CALLABLE_ID"),
-    }
-    for key, value in environment_values.items():
-        if value is not None and value.strip():
-            settings[key] = value.strip()
-    if os.getenv("MODEL_TIMEOUT_SECONDS"):
-        settings["timeout_seconds"] = float(os.environ["MODEL_TIMEOUT_SECONDS"])
-    if os.getenv("FALLBACK_ENABLED"):
-        settings["fallback_enabled"] = os.environ["FALLBACK_ENABLED"].strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
-    return settings
+    return {**DEFAULT_SETTINGS, **data}
 
 
 def save_settings(settings: Dict[str, Any]) -> Dict[str, Any]:

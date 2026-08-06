@@ -1,152 +1,640 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Parisi Copilot Admin</title>
+
   <style>
-    :root { color-scheme: light; --ink:#171717; --muted:#666; --line:#ddd; --bg:#f5f6f8; --accent:#b7192e; }
-    * { box-sizing: border-box; }
-    body { margin:0; font:14px/1.45 Arial,sans-serif; color:var(--ink); background:var(--bg); }
-    header { background:#111; color:white; padding:20px max(24px,calc((100% - 1400px)/2)); display:flex; align-items:center; justify-content:space-between; gap:16px; }
-    h1,h2 { margin:0; } h1 { font-size:22px; } h2 { font-size:17px; margin-bottom:16px; }
-    main { max-width:1400px; margin:24px auto; padding:0 24px 40px; }
-    .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
-    .card { background:white; border:1px solid var(--line); border-radius:10px; padding:20px; box-shadow:0 2px 8px #0000000a; }
-    .wide { grid-column:1/-1; }
-    .fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
-    label { display:grid; gap:6px; font-weight:bold; }
-    input[type=text],input[type=number],input[type=password] { width:100%; border:1px solid #bbb; border-radius:6px; padding:9px; font:inherit; }
-    .check { display:flex; align-items:center; gap:8px; }
-    button { border:0; border-radius:6px; background:var(--accent); color:white; padding:10px 16px; font-weight:bold; cursor:pointer; }
-    button.secondary { background:#444; } button:disabled { opacity:.55; cursor:wait; }
-    .actions { display:flex; gap:10px; margin-top:16px; align-items:center; }
-    #status { color:var(--muted); }
-    .metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
-    .metric { border:1px solid var(--line); border-radius:8px; padding:14px; }
-    .metric strong { display:block; font-size:24px; margin-top:4px; }
-    .metric span { color:var(--muted); }
-    .reasons { margin:14px 0 0; padding-left:20px; }
-    .table-wrap { overflow:auto; max-height:560px; }
-    table { border-collapse:collapse; width:100%; font-size:12px; white-space:nowrap; }
-    th,td { border-bottom:1px solid var(--line); padding:9px 8px; text-align:left; vertical-align:top; }
-    th { position:sticky; top:0; background:#eee; z-index:1; }
-    td.question { max-width:280px; white-space:normal; }
-    .error { color:#a0001b !important; }
-    .token-row { display:flex; gap:8px; align-items:end; }
-    .token-row label { min-width:240px; }
-    @media(max-width:800px) { .grid,.fields { grid-template-columns:1fr; } .metrics { grid-template-columns:repeat(2,1fr); } }
+    :root {
+      color-scheme: light;
+      --ink: #171717;
+      --muted: #666666;
+      --line: #dddddd;
+      --bg: #f5f6f8;
+      --accent: #b7192e;
+      --success: #0a7a25;
+      --error: #a0001b;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font: 14px/1.45 Arial, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+    }
+
+    header {
+      background: #111111;
+      color: #ffffff;
+      padding: 20px max(24px, calc((100% - 1400px) / 2));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    h1,
+    h2 {
+      margin: 0;
+    }
+
+    h1 {
+      font-size: 22px;
+    }
+
+    h2 {
+      font-size: 17px;
+      margin-bottom: 16px;
+    }
+
+    main {
+      max-width: 1400px;
+      margin: 24px auto;
+      padding: 0 24px 40px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 20px;
+      box-shadow: 0 2px 8px #0000000a;
+    }
+
+    .wide {
+      grid-column: 1 / -1;
+    }
+
+    .fields {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    label {
+      display: grid;
+      gap: 6px;
+      font-weight: bold;
+    }
+
+    input[type="text"],
+    input[type="number"],
+    input[type="password"] {
+      width: 100%;
+      border: 1px solid #bbbbbb;
+      border-radius: 6px;
+      padding: 9px;
+      font: inherit;
+    }
+
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      border: 0;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #ffffff;
+      padding: 10px 16px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    button.secondary {
+      background: #444444;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .status {
+      color: var(--muted);
+      font-weight: normal;
+    }
+
+    .status.success {
+      color: var(--success);
+      font-weight: bold;
+    }
+
+    .status.error {
+      color: var(--error);
+      font-weight: bold;
+    }
+
+    .hint {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 4px;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .metric {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+      background: #ffffff;
+    }
+
+    .metric strong {
+      display: block;
+      font-size: 24px;
+      margin-top: 4px;
+    }
+
+    .metric span {
+      color: var(--muted);
+    }
+
+    .reasons {
+      margin: 14px 0 0;
+      padding-left: 20px;
+    }
+
+    .table-wrap {
+      overflow: auto;
+      max-height: 560px;
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    th,
+    td {
+      border-bottom: 1px solid var(--line);
+      padding: 9px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background: #eeeeee;
+      z-index: 1;
+    }
+
+    td.question {
+      max-width: 280px;
+      white-space: normal;
+    }
+
+    .token-row {
+      display: flex;
+      gap: 8px;
+      align-items: end;
+      flex-wrap: wrap;
+    }
+
+    .token-row label {
+      min-width: 240px;
+      flex: 1;
+    }
+
+    @media (max-width: 800px) {
+      .grid,
+      .fields {
+        grid-template-columns: 1fr;
+      }
+
+      .metrics {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (max-width: 520px) {
+      .metrics {
+        grid-template-columns: 1fr;
+      }
+
+      header {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+    }
   </style>
 </head>
+
 <body>
-  <header><h1>Parisi Copilot Admin</h1><button id="refresh" class="secondary">Refresh dashboard</button></header>
+  <header>
+    <h1>Parisi Copilot Admin</h1>
+    <button id="refresh" class="secondary" type="button">Refresh dashboard</button>
+  </header>
+
   <main>
     <div class="grid">
       <section class="card">
         <h2>Model Settings</h2>
+
         <div class="fields">
-          <label>Primary model<input id="primary_model" type="text"></label>
-          <label>Fallback model: <input id="fallback_model" type="text"></label>
-          <label>Timeout seconds<input id="timeout_seconds" type="number" min="1" max="300" step="1"></label>
-          <label class="check"><input id="fallback_enabled" type="checkbox"> Enable automatic fallback</label>
+          <label>
+            Primary model
+            <input id="primary_model" type="text" />
+          </label>
+
+          <label>
+            Fallback model
+            <input id="fallback_model" type="text" />
+          </label>
+
+          <label>
+            Fallback callable ID
+            <input id="fallback_model_callable_id" type="text" />
+            <span class="hint">Usually the same as fallback model for this MVP.</span>
+          </label>
+
+          <label>
+            Timeout seconds
+            <input id="timeout_seconds" type="number" min="1" max="300" step="1" />
+          </label>
+
+          <label class="check">
+            <input id="fallback_enabled" type="checkbox" />
+            Enable automatic fallback
+          </label>
         </div>
-        <div class="actions"><button id="save">Save settings</button><span id="status"></span></div>
+
+        <div class="actions">
+          <button id="save" type="button">Save settings</button>
+          <span id="settings_status" class="status"></span>
+        </div>
       </section>
+
       <section class="card">
         <h2>Admin Access</h2>
+
         <div class="token-row">
-          <label>Admin token (only if configured)<input id="admin_token" type="password" autocomplete="off"></label>
-          <button id="apply_token" class="secondary">Apply</button>
+          <label>
+            Admin token only if configured
+            <input id="admin_token" type="password" autocomplete="off" />
+          </label>
+
+          <button id="apply_token" class="secondary" type="button">Apply</button>
         </div>
-        <p style="color:var(--muted)">The token stays in this browser tab and is sent as the X-Admin-Token header.</p>
+
+        <p class="hint">
+          The token stays in this browser tab and is sent as the X-Admin-Token header.
+        </p>
+
+        <p id="dashboard_status" class="status"></p>
       </section>
+
       <section class="card wide">
         <h2>Usage Telemetry</h2>
         <div id="metrics" class="metrics"></div>
       </section>
+
       <section class="card wide">
         <h2>Fallback Usage</h2>
         <div id="fallback_metrics" class="metrics"></div>
         <ul id="reasons" class="reasons"></ul>
       </section>
+
       <section class="card wide">
         <h2>Error Logs</h2>
-        <div class="table-wrap"><table><thead><tr>
-          <th>Timestamp</th><th>User question</th><th>Primary model</th><th>Fallback model</th>
-          <th>Used model</th><th>Primary success</th><th>Fallback triggered</th><th>Fallback success</th>
-          <th>Error type</th><th>Final status</th><th>Total latency</th><th>Token usage</th>
-        </tr></thead><tbody id="logs"></tbody></table></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>User question</th>
+                <th>Primary model</th>
+                <th>Fallback model</th>
+                <th>Used model</th>
+                <th>Primary success</th>
+                <th>Fallback triggered</th>
+                <th>Fallback success</th>
+                <th>Error type</th>
+                <th>Final status</th>
+                <th>Total latency</th>
+                <th>Token usage</th>
+              </tr>
+            </thead>
+
+            <tbody id="logs"></tbody>
+          </table>
+        </div>
       </section>
     </div>
   </main>
+
   <script>
     let adminToken = "";
-    const $ = id => document.getElementById(id);
-    const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
-    function headers(json=false) {
-      const result = adminToken ? {"X-Admin-Token":adminToken} : {};
-      if (json) result["Content-Type"] = "application/json";
+
+    const $ = (id) => document.getElementById(id);
+
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (char) => {
+        return {
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#039;"
+        }[char];
+      });
+    }
+
+    function setStatus(elementId, message, type = "") {
+      const el = $(elementId);
+      if (!el) return;
+
+      el.textContent = typeof message === "string" ? message : JSON.stringify(message);
+      el.className = `status ${type}`.trim();
+    }
+
+    function requestHeaders(json = false) {
+      const result = {};
+
+      if (adminToken) {
+        result["X-Admin-Token"] = adminToken;
+      }
+
+      if (json) {
+        result["Content-Type"] = "application/json";
+      }
+
       return result;
     }
-    async function api(path, options={}) {
-      const response = await fetch(path, {...options, headers:{...headers(Boolean(options.body)), ...(options.headers||{})}});
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        ...options,
+        headers: {
+          ...requestHeaders(Boolean(options.body)),
+          ...(options.headers || {})
+        }
+      });
+
+      const responseText = await response.text();
+
       if (!response.ok) {
-        let detail = `Request failed (${response.status})`;
-        try { detail = (await response.json()).detail || detail; } catch (_) {}
-        throw new Error(detail);
+        throw new Error(`HTTP ${response.status}: ${responseText || response.statusText}`);
       }
-      return response.json();
+
+      if (!responseText) {
+        return {};
+      }
+
+      try {
+        return JSON.parse(responseText);
+      } catch (error) {
+        return { raw_response: responseText };
+      }
     }
-    const metric = (label,value) => `<div class="metric"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
+
+    function populateSettings(settings) {
+      $("primary_model").value = settings.primary_model || "";
+      $("fallback_model").value = settings.fallback_model || "";
+      $("fallback_model_callable_id").value =
+        settings.fallback_model_callable_id || settings.fallback_model || "";
+      $("timeout_seconds").value = settings.timeout_seconds ?? 20;
+      $("fallback_enabled").checked = Boolean(settings.fallback_enabled);
+    }
+
+    function buildMetric(label, value) {
+      return `
+        <div class="metric">
+          <span>${escapeHtml(label)}</span>
+          <strong>${escapeHtml(value)}</strong>
+        </div>
+      `;
+    }
+
+    function validateSettingsPayload(payload) {
+      if (!payload.primary_model) {
+        throw new Error("Primary model is required.");
+      }
+
+      if (!payload.fallback_model) {
+        throw new Error("Fallback model is required.");
+      }
+
+      if (!payload.fallback_model_callable_id) {
+        throw new Error("Fallback callable ID is required.");
+      }
+
+      if (!Number.isFinite(payload.timeout_seconds) || payload.timeout_seconds <= 0) {
+        throw new Error("Timeout seconds must be a positive number.");
+      }
+    }
+
     async function loadDashboard() {
-      $("refresh").disabled = true; $("status").textContent = "Loading..."; $("status").className = "";
+      $("refresh").disabled = true;
+      setStatus("dashboard_status", "Loading dashboard...");
+
       try {
-        const [settings,telemetry,errorData] = await Promise.all([
-          api("/admin/settings"), api("/admin/telemetry"), api("/admin/errors?limit=50")
+        const [settings, telemetry, errorData] = await Promise.all([
+          api("/admin/settings"),
+          api("/admin/telemetry"),
+          api("/admin/errors?limit=50")
         ]);
-        $("primary_model").value=settings.primary_model;
-        $("fallback_model").value=settings.fallback_model;
-        $("timeout_seconds").value=settings.timeout_seconds;
-        $("fallback_enabled").checked=settings.fallback_enabled;
-        $("metrics").innerHTML=[
-          metric("Today input tokens",telemetry.today_input_tokens),
-          metric("Today output tokens",telemetry.today_output_tokens),
-          metric("Today total tokens",telemetry.today_total_tokens),
-          metric("Today requests",telemetry.today_requests),
-          metric("Month input tokens",telemetry.month_input_tokens),
-          metric("Month output tokens",telemetry.month_output_tokens),
-          metric("Month total tokens",telemetry.month_total_tokens),
-          metric("Month requests",telemetry.month_requests),
-          metric("All-time requests",telemetry.total_requests)
+
+        populateSettings(settings);
+
+        $("metrics").innerHTML = [
+          buildMetric("Today input tokens", telemetry.today_input_tokens),
+          buildMetric("Today output tokens", telemetry.today_output_tokens),
+          buildMetric("Today total tokens", telemetry.today_total_tokens),
+          buildMetric("Today requests", telemetry.today_requests),
+          buildMetric("Month input tokens", telemetry.month_input_tokens),
+          buildMetric("Month output tokens", telemetry.month_output_tokens),
+          buildMetric("Month total tokens", telemetry.month_total_tokens),
+          buildMetric("Month requests", telemetry.month_requests),
+          buildMetric("All-time requests", telemetry.total_requests)
         ].join("");
-        $("fallback_metrics").innerHTML=metric("Fallback used",`${telemetry.fallback_used_count} times`)+metric("Fallback rate",`${telemetry.fallback_rate}%`);
-        $("reasons").innerHTML=telemetry.fallback_error_reasons.length
-          ? telemetry.fallback_error_reasons.map(r=>`<li>${escapeHtml(r.error_type)}: ${escapeHtml(r.count)}</li>`).join("")
+
+        $("fallback_metrics").innerHTML =
+          buildMetric("Fallback used", `${telemetry.fallback_used_count} times`) +
+          buildMetric("Fallback rate", `${telemetry.fallback_rate}%`);
+
+        const reasons = telemetry.fallback_error_reasons || [];
+
+        $("reasons").innerHTML = reasons.length
+          ? reasons
+              .map((reason) => {
+                return `<li>${escapeHtml(reason.error_type)}: ${escapeHtml(reason.count)}</li>`;
+              })
+              .join("")
           : "<li>No fallback triggers recorded.</li>";
-        $("logs").innerHTML=errorData.errors.length ? errorData.errors.map(row=>`<tr>
-          <td>${escapeHtml(row.timestamp)}</td><td class="question">${escapeHtml(row.user_question)}</td>
-          <td>${escapeHtml(row.primary_model)}</td><td>${escapeHtml(row.fallback_model)}</td><td>${escapeHtml(row.used_model||"—")}</td>
-          <td>${row.primary_success?"Yes":"No"}</td><td>${row.fallback_triggered?"Yes":"No"}</td><td>${row.fallback_success?"Yes":"No"}</td>
-          <td>${escapeHtml(row.error_type||"—")}</td><td>${escapeHtml(row.final_status)}</td><td>${escapeHtml(row.total_latency_ms)} ms</td>
-          <td>${escapeHtml(row.total_tokens??"—")}</td></tr>`).join("") : '<tr><td colspan="12">No errors or fallback events recorded.</td></tr>';
-        $("status").textContent="Dashboard updated.";
-      } catch(error) { $("status").textContent=error.message; $("status").className="error"; }
-      finally { $("refresh").disabled=false; }
+
+        const rows = errorData.errors || [];
+
+        $("logs").innerHTML = rows.length
+          ? rows
+              .map((row) => {
+                return `
+                  <tr>
+                    <td>${escapeHtml(row.timestamp)}</td>
+                    <td class="question">${escapeHtml(row.user_question)}</td>
+                    <td>${escapeHtml(row.primary_model)}</td>
+                    <td>${escapeHtml(row.fallback_model)}</td>
+                    <td>${escapeHtml(row.used_model || "—")}</td>
+                    <td>${row.primary_success ? "Yes" : "No"}</td>
+                    <td>${row.fallback_triggered ? "Yes" : "No"}</td>
+                    <td>${row.fallback_success ? "Yes" : "No"}</td>
+                    <td>${escapeHtml(row.error_type || "—")}</td>
+                    <td>${escapeHtml(row.final_status || "—")}</td>
+                    <td>${escapeHtml(row.total_latency_ms ?? "—")} ms</td>
+                    <td>${escapeHtml(row.total_tokens ?? "—")}</td>
+                  </tr>
+                `;
+              })
+              .join("")
+          : '<tr><td colspan="12">No errors or fallback events recorded.</td></tr>';
+
+        setStatus("dashboard_status", "Dashboard updated.", "success");
+      } catch (error) {
+        console.error("Dashboard load failed:", error);
+        setStatus("dashboard_status", error.message, "error");
+      } finally {
+        $("refresh").disabled = false;
+      }
     }
+
     async function saveSettings() {
-      $("save").disabled=true; $("status").textContent="Saving…"; $("status").className="";
+      $("save").disabled = true;
+      setStatus("settings_status", "Saving settings...");
+
+      const payload = {
+        primary_model: $("primary_model").value.trim(),
+        fallback_model: $("fallback_model").value.trim(),
+        fallback_model_callable_id: $("fallback_model_callable_id").value.trim(),
+        timeout_seconds: Number($("timeout_seconds").value),
+        fallback_enabled: $("fallback_enabled").checked
+      };
+
       try {
-        await api("/admin/settings",{method:"POST",body:JSON.stringify({
-          primary_model:$("primary_model").value.trim(), fallback_model:$("fallback_model").value.trim(),
-          timeout_seconds:Number($("timeout_seconds").value), fallback_enabled:$("fallback_enabled").checked
-        })});
-        $("status").textContent="Settings saved.";
-      } catch(error) { $("status").textContent=error.message; $("status").className="error"; }
-      finally { $("save").disabled=false; }
+        validateSettingsPayload(payload);
+
+        const savedResponse = await api("/admin/settings", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+
+        console.log("Settings save response:", savedResponse);
+
+        const savedSettings = await api("/admin/settings");
+        populateSettings(savedSettings);
+
+        setStatus("settings_status", "Settings saved successfully.", "success");
+
+        // Refresh telemetry/logs after saving, but do not overwrite the settings success message.
+        await loadTelemetryAndLogsOnly();
+      } catch (error) {
+        console.error("Failed to save settings:", error);
+        setStatus("settings_status", `Failed to save settings: ${error.message}`, "error");
+      } finally {
+        $("save").disabled = false;
+      }
     }
-    $("refresh").addEventListener("click",loadDashboard);
-    $("save").addEventListener("click",saveSettings);
-    $("apply_token").addEventListener("click",()=>{ adminToken=$("admin_token").value; loadDashboard(); });
+
+    async function loadTelemetryAndLogsOnly() {
+      try {
+        const [telemetry, errorData] = await Promise.all([
+          api("/admin/telemetry"),
+          api("/admin/errors?limit=50")
+        ]);
+
+        $("metrics").innerHTML = [
+          buildMetric("Today input tokens", telemetry.today_input_tokens),
+          buildMetric("Today output tokens", telemetry.today_output_tokens),
+          buildMetric("Today total tokens", telemetry.today_total_tokens),
+          buildMetric("Today requests", telemetry.today_requests),
+          buildMetric("Month input tokens", telemetry.month_input_tokens),
+          buildMetric("Month output tokens", telemetry.month_output_tokens),
+          buildMetric("Month total tokens", telemetry.month_total_tokens),
+          buildMetric("Month requests", telemetry.month_requests),
+          buildMetric("All-time requests", telemetry.total_requests)
+        ].join("");
+
+        $("fallback_metrics").innerHTML =
+          buildMetric("Fallback used", `${telemetry.fallback_used_count} times`) +
+          buildMetric("Fallback rate", `${telemetry.fallback_rate}%`);
+
+        const reasons = telemetry.fallback_error_reasons || [];
+
+        $("reasons").innerHTML = reasons.length
+          ? reasons
+              .map((reason) => {
+                return `<li>${escapeHtml(reason.error_type)}: ${escapeHtml(reason.count)}</li>`;
+              })
+              .join("")
+          : "<li>No fallback triggers recorded.</li>";
+
+        const rows = errorData.errors || [];
+
+        $("logs").innerHTML = rows.length
+          ? rows
+              .map((row) => {
+                return `
+                  <tr>
+                    <td>${escapeHtml(row.timestamp)}</td>
+                    <td class="question">${escapeHtml(row.user_question)}</td>
+                    <td>${escapeHtml(row.primary_model)}</td>
+                    <td>${escapeHtml(row.fallback_model)}</td>
+                    <td>${escapeHtml(row.used_model || "—")}</td>
+                    <td>${row.primary_success ? "Yes" : "No"}</td>
+                    <td>${row.fallback_triggered ? "Yes" : "No"}</td>
+                    <td>${row.fallback_success ? "Yes" : "No"}</td>
+                    <td>${escapeHtml(row.error_type || "—")}</td>
+                    <td>${escapeHtml(row.final_status || "—")}</td>
+                    <td>${escapeHtml(row.total_latency_ms ?? "—")} ms</td>
+                    <td>${escapeHtml(row.total_tokens ?? "—")}</td>
+                  </tr>
+                `;
+              })
+              .join("")
+          : '<tr><td colspan="12">No errors or fallback events recorded.</td></tr>';
+      } catch (error) {
+        console.error("Telemetry/log refresh failed:", error);
+        setStatus("dashboard_status", error.message, "error");
+      }
+    }
+
+    $("refresh").addEventListener("click", loadDashboard);
+
+    $("save").addEventListener("click", saveSettings);
+
+    $("apply_token").addEventListener("click", () => {
+      adminToken = $("admin_token").value.trim();
+      loadDashboard();
+    });
+
     loadDashboard();
   </script>
 </body>
