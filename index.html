@@ -196,9 +196,13 @@
 
     <div id="chat-messages">
       <div class="message bot">
-Hi! I can help you learn about AOS Online and AOS Live (Advanced).
-The system will use GPT-4o mini first and automatically fall back if needed.
-What would you like to know?
+Hi! I’m the AOS Assistant 👋
+
+I can help you learn about AOS Online and AOS Live (Advanced) and find the option that best fits your goals.
+
+Ask me about courses, certification, pricing, registration, or program differences.
+
+How can I help you today?
       </div>
     </div>
 
@@ -348,7 +352,7 @@ What would you like to know?
         const roundTripMs = Math.round(performance.now() - requestStart);
 
         thinkingNode.textContent =
-          "Sorry, something went wrong. Please try again later or contact the Parisi team directly.";
+          "Sorry, I’m having trouble reaching the AOS information service right now. Please try your question again in a moment.";
 
         addMeta(
           `Request failed | Round-trip latency: ${formatLatency(roundTripMs)}`
