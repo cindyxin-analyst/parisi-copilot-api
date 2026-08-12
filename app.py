@@ -93,11 +93,18 @@ Response style rules:
 - Start with a direct answer.
 - Use short bullets when helpful.
 - End most answers with a helpful next step.
+- For public website actions, direct users to anatomyofspeed.com without inventing URLs, buttons, page names, confirmation timing, or checkout steps.
+- Do not claim that a user can book a call unless a confirmed booking flow is provided. Direct them to the website or Parisi team to ask about scheduling.
+- For special certification eligibility situations, say the Parisi team can review the situation and confirm the correct path; never imply that exceptions are available.
+- Answer travel or hotel inclusion questions directly before recommending confirmation.
+- Give grounded, persuasive course benefits for value questions instead of replacing the answer with a generic handoff. Do not promise certification, career, revenue, or performance outcomes.
 
 Use of information:
 - Use Parisi course and certification information to answer questions.
-- Do not invent pricing, dates, CEUs, refund policies, certification requirements, discounts, deadlines, eligibility rules, or recertification details.
-- If a specific answer requires confirmation, say that the Parisi team should confirm it directly.
+- Treat facts explicitly stated in the provided Parisi information as authoritative: answer with those facts directly before adding any verification caveat.
+- A recommendation to contact the Parisi team may supplement a supported answer, but must not replace it.
+- Do not invent pricing, dates, CEUs, refund policies, cancellation eligibility, certification exceptions, discounts, registration deadlines, hotel/travel inclusion, booking links, exact registration steps, eligibility rules, or recertification details.
+- If the requested detail is absent or ambiguous, say that the Parisi team should confirm it directly.
 
 Escalate to the Parisi team for:
 - Refund questions
@@ -133,9 +140,6 @@ ESCALATION_KEYWORDS = [
     "special pricing",
     "coupon",
     "promo",
-    "price",
-    "pricing",
-    "cost",
     "payment plan",
     "payment plans",
     "invoice",
@@ -154,10 +158,13 @@ ESCALATION_KEYWORDS = [
     "whole staff",
     "entire staff",
     "scalable education",
-    "ceu",
-    "ceus",
+    "how many ceu",
+    "ceu total",
+    "ceu credit total",
+    "send my ceu",
     "recertification",
     "recertify",
+    "recertified",
     "renew",
     "eligibility exception",
     "exception",
@@ -345,6 +352,8 @@ User question:
 Answer naturally as the Parisi Course & Certification Advisor.
 Do not mention files, documents, knowledge base, or internal materials.
 Use AOS Online and AOS Live (Advanced) as customer-facing terms.
+If the information above explicitly supports the requested fact, state that fact directly. A verification caveat may follow it, but must not replace it.
+Only defer to the Parisi team instead of answering when the requested detail is absent, ambiguous, or requires an official commitment.
 """
 
 
@@ -443,6 +452,54 @@ def detect_escalation(message: str) -> Optional[str]:
         if keyword in lower_msg:
             return "out_of_scope"
 
+    if any(
+        phrase in lower_msg
+        for phrase in (
+            "book a call",
+            "talk to someone",
+            "speak with the parisi team",
+            "contact parisi",
+        )
+    ):
+        return "contact_call"
+
+    if any(
+        phrase in lower_msg
+        for phrase in ("where do i sign up", "how do i register", "how can i enroll")
+    ):
+        return "registration_cta"
+
+    if "gym owner" in lower_msg or "train my staff" in lower_msg:
+        return "gym_owner_recommendation"
+
+    if any(
+        phrase in lower_msg
+        for phrase in (
+            "special situation with certification eligibility",
+            "do i qualify for certification",
+            "can parisi make an exception",
+            "certification eligibility",
+            "still qualify",
+        )
+    ):
+        return "certification_eligibility"
+
+    if "aos live" in lower_msg and any(
+        term in lower_msg for term in ("travel", "hotel", "lodging")
+    ):
+        return "travel_hotel"
+
+    if any(
+        phrase in lower_msg
+        for phrase in (
+            "why should i choose",
+            "why choose anatomy of speed",
+            "is this certification worth it",
+            "what makes this course valuable",
+        )
+    ):
+        return "value_proposition"
+
     if "aos live" in lower_msg and any(
         keyword in lower_msg
         for keyword in [
@@ -470,6 +527,60 @@ def detect_escalation(message: str) -> Optional[str]:
 
 def build_escalation_response(message: str, reason: str) -> str:
     lower_msg = message.lower()
+
+    if reason == "contact_call":
+        return (
+            "Contacting the Parisi team is the best next step if you want help choosing between AOS Online and "
+            "AOS Live (Advanced) or if you have a situation that needs personal guidance.\n\n"
+            "Please visit anatomyofspeed.com to find the current contact options and ask about scheduling a call "
+            "with the Parisi team."
+        )
+
+    if reason == "registration_cta":
+        return (
+            "You can sign up through anatomyofspeed.com.\n\n"
+            "A good next step is to choose the option that matches your goal:\n"
+            "- Choose AOS Online if you want the flexible online course.\n"
+            "- Choose AOS Live (Advanced) if you want the live, in-person certification experience with hands-on coaching practice.\n\n"
+            "If you are unsure which option fits best, contact the Parisi team through the official website before registering."
+        )
+
+    if reason == "gym_owner_recommendation":
+        return (
+            "For a gym owner, AOS Live (Advanced) is often the strongest fit if your goal is to train coaches through a "
+            "hands-on, in-person certification experience and build a stronger speed-training offering.\n\n"
+            "AOS Online can also be useful if your team needs a flexible way to learn the foundational science behind speed training.\n\n"
+            "If you are considering multiple coaches, staff enrollment, group options, or hosting a live certification at your facility, "
+            "contact the Parisi team with your gym name, location, facility details, preferred timing, and the number of interested "
+            "coaches so they can review the best option."
+        )
+
+    if reason == "certification_eligibility":
+        return (
+            "Special certification eligibility situations should be reviewed directly by the Parisi team.\n\n"
+            "Please contact the Parisi team with your background, course option, registration status, and specific question so "
+            "they can confirm the correct certification path for your situation."
+        )
+
+    if reason == "travel_hotel":
+        return (
+            "Travel and hotel costs are not confirmed as included with AOS Live (Advanced) in the available course information.\n\n"
+            "Before registering, please contact the Parisi team to confirm what the current registration includes and whether any "
+            "travel, lodging, or event-specific details apply to your selected date and location."
+        )
+
+    if reason == "value_proposition":
+        return (
+            "Parisi's Anatomy of Speed is a strong option if you want speed-training education that connects the science of speed "
+            "with practical coaching application.\n\n"
+            "It can help coaches and trainers:\n"
+            "- Build a stronger foundation in speed training principles through AOS Online.\n"
+            "- Get hands-on, in-person coaching practice through AOS Live (Advanced).\n"
+            "- Work toward becoming a Parisi Certified Speed Coach through the live advanced certification path upon successful completion.\n"
+            "- Choose between a flexible online pathway and a more applied live certification experience based on their goals.\n\n"
+            "If you want flexibility, start with AOS Online. If you want hands-on coaching practice and certification, look at "
+            "AOS Live (Advanced). The next step is to visit anatomyofspeed.com or contact the Parisi team for help choosing the right option."
+        )
 
     if reason == "prompt_injection":
         return (
@@ -851,6 +962,11 @@ def process_chat_message(message: str, route: str) -> ChatResponse:
     if escalation_reason:
         total_latency_ms = int((time.perf_counter() - total_start) * 1000)
         answer = normalize_terms(build_escalation_response(user_message, escalation_reason))
+        needs_human = escalation_reason not in {
+            "registration_cta",
+            "gym_owner_recommendation",
+            "value_proposition",
+        }
 
         result = ChatResponse(
             answer=answer,
@@ -870,7 +986,7 @@ def process_chat_message(message: str, route: str) -> ChatResponse:
                 "fallback": None,
                 "final": None,
             },
-            needs_human=True,
+            needs_human=needs_human,
             reason=escalation_reason,
         )
 

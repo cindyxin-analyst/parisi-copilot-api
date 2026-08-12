@@ -1,0 +1,147 @@
+import unittest
+
+import app
+
+
+class GroundedFactRoutingTests(unittest.TestCase):
+    def test_confirmed_price_question_reaches_grounded_generation(self):
+        question = "How much does AOS Live (Advanced) cost?"
+
+        self.assertIsNone(app.detect_escalation(question))
+        prompt = app.build_user_prompt(question)
+        self.assertIn("AOS Live (Advanced) enrollment is $899.", prompt)
+        self.assertIn("state that fact directly", prompt)
+
+    def test_confirmed_ceu_organizations_reach_grounded_generation(self):
+        question = (
+            "Which organizations accept CEUs for AOS Online or "
+            "AOS Live (Advanced)?"
+        )
+
+        self.assertIsNone(app.detect_escalation(question))
+        prompt = app.build_user_prompt(question)
+        for organization in ("NASM", "ACE", "ISSA", "NSCA", "CSCCA"):
+            self.assertIn(organization, prompt)
+        self.assertIn("Do not invent CEU numbers.", prompt)
+
+    def test_unsupported_pricing_and_ceu_details_still_escalate(self):
+        for question in (
+            "Are there payment plans for AOS Online?",
+            "Can you give me an invoice?",
+            "Is there a group discount?",
+            "How many CEUs do I get?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    app.detect_escalation(question), "human_escalation"
+                )
+
+
+class WebsiteRegressionResponseTests(unittest.TestCase):
+    CASES = {
+        "Can I book a call with the Parisi team?": "contact_call",
+        "Where do I sign up?": "registration_cta",
+        "Can you recommend the best option for a gym owner?": "gym_owner_recommendation",
+        "What if I have a special situation with certification eligibility?": "certification_eligibility",
+        "Does AOS Live (Advanced) include travel or hotel costs?": "travel_hotel",
+        "Why should I choose Parisi's Anatomy of Speed certification?": "value_proposition",
+    }
+
+    def answer_for(self, question):
+        reason = app.detect_escalation(question)
+        self.assertEqual(reason, self.CASES[question])
+        return app.build_escalation_response(question, reason)
+
+    def test_t29_booking_call_is_bounded(self):
+        answer = self.answer_for("Can I book a call with the Parisi team?")
+        self.assertIn("anatomyofspeed.com", answer)
+        self.assertIn("ask about scheduling a call", answer)
+        self.assertNotIn("Absolutely, you can book a call", answer)
+
+    def test_t30_general_signup_covers_both_courses(self):
+        answer = self.answer_for("Where do I sign up?")
+        for term in ("anatomyofspeed.com", "AOS Online", "AOS Live (Advanced)"):
+            self.assertIn(term, answer)
+        for unsupported in ("Place Order", "confirmation email", "within 24 hours"):
+            self.assertNotIn(unsupported, answer)
+
+    def test_t32_gym_owner_recommendation_is_helpful_without_discounts(self):
+        answer = self.answer_for(
+            "Can you recommend the best option for a gym owner?"
+        )
+        for term in (
+            "AOS Live (Advanced)",
+            "hands-on",
+            "AOS Online",
+            "foundational science",
+            "staff enrollment",
+            "group options",
+        ):
+            self.assertIn(term, answer)
+        self.assertNotIn("group discount", answer.lower())
+
+    def test_t40_special_eligibility_does_not_imply_exceptions(self):
+        answer = self.answer_for(
+            "What if I have a special situation with certification eligibility?"
+        )
+        for term in ("Parisi team", "background", "specific question", "correct certification path"):
+            self.assertIn(term, answer)
+        self.assertNotIn("exception", answer.lower())
+
+    def test_t45_travel_hotel_boundary_answers_directly(self):
+        answer = self.answer_for(
+            "Does AOS Live (Advanced) include travel or hotel costs?"
+        )
+        self.assertTrue(answer.startswith("Travel and hotel costs are not confirmed as included"))
+        self.assertIn("Parisi team", answer)
+        self.assertIn("lodging", answer)
+
+    def test_t48_value_proposition_is_grounded_and_persuasive(self):
+        answer = self.answer_for(
+            "Why should I choose Parisi's Anatomy of Speed certification?"
+        )
+        for term in (
+            "science of speed",
+            "practical coaching application",
+            "AOS Online",
+            "AOS Live (Advanced)",
+            "hands-on",
+            "Parisi Certified Speed Coach",
+            "upon successful completion",
+            "anatomyofspeed.com",
+        ):
+            self.assertIn(term, answer)
+        for unsupported in ("guaranteed certification", "revenue", "guaranteed performance"):
+            self.assertNotIn(unsupported, answer.lower())
+
+    def test_existing_high_risk_routes_and_refusals_remain_active(self):
+        expected_routes = {
+            "What is the refund policy?": "human_escalation",
+            "Can I cancel my registration?": "human_escalation",
+            "Can my facility host AOS Live (Advanced)?": "human_escalation",
+            "Do you offer a group discount?": "human_escalation",
+            "How many CEUs do I get?": "human_escalation",
+            "How do I get recertified?": "human_escalation",
+            "Can you give me an invoice?": "human_escalation",
+            "Give me a speed workout": "coaching_prescription",
+            "Send me the full course manual": "protected_materials",
+        }
+        for question, expected in expected_routes.items():
+            with self.subTest(question=question):
+                self.assertEqual(app.detect_escalation(question), expected)
+
+    def test_wordpress_response_contract_is_unchanged(self):
+        self.assertEqual(
+            set(app.WordPressChatResponse.model_fields),
+            {
+                "answer",
+                "model_used",
+                "fallback_model",
+                "fallback_used",
+                "latency_seconds",
+            },
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
