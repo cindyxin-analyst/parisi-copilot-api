@@ -57,7 +57,18 @@ The user does not manually select the fallback model.
 
 ### Logging
 
-The system logs every chat request into SQLite for dashboard reporting.
+The system records operational metrics in SQLite and JSONL for dashboard reporting.
+Visitor questions, answers, and error details are omitted by default. Set
+`LOG_MESSAGE_CONTENT=true` explicitly to include them in new records. Existing
+logs are not removed by this setting.
+
+Chat messages are limited to 1,500 characters and request bodies to 32 KiB.
+The three chat endpoints share a limit of 15 requests per minute per client IP;
+excess requests return HTTP 429 with a `Retry-After` header. The limiter is
+in-memory: each worker or instance has its own counters, which reset on restart.
+For production, verify that the server trusts forwarded client IPs only from
+the actual reverse proxy; otherwise visitors may share a limit or spoof IPs.
+Server-side WordPress integrations may share one IP across visitors.
 
 ---
 

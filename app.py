@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -18,7 +19,7 @@ from openai import (
     OpenAI,
     RateLimitError,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from storage import (
     initialize_database,
     load_settings,
@@ -48,6 +49,10 @@ KNOWLEDGE_FILE = os.getenv(
     "knowledge/Parisi_Copilot1_Approved_Knowledge_v1.txt",
 )
 CHAT_LOG_FILE = os.getenv("CHAT_LOG_FILE", "logs/chat_logs.jsonl")
+LOG_MESSAGE_CONTENT = os.getenv("LOG_MESSAGE_CONTENT", "false").lower() == "true"
+MAX_MESSAGE_LENGTH = 1500
+MAX_CHAT_BODY_BYTES = 32768
+CHAT_PATHS = {"/chat", "/wp-chat", "/wp-chat-compatible"}
 
 if not OPENAI_API_KEY:
     raise RuntimeError("Missing OPENAI_API_KEY in .env")
@@ -58,6 +63,63 @@ ensure_settings_file()
 initialize_database()
 
 app = FastAPI(title="Parisi Copilot 1 API - Primary + Fallback")
+
+
+class ChatLimitsMiddleware:
+    """Basic per-process protection for the public chat routes."""
+
+    def __init__(self, app):
+        self.app = app
+        self.requests = {}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in CHAT_PATHS:
+            await self.app(scope, receive, send)
+            return
+
+        now = time.monotonic()
+        # Remove idle clients as well as expired requests to bound the tracking table.
+        for key in list(self.requests):
+            if now - self.requests[key][-1] >= 60:
+                del self.requests[key]
+        client = scope.get("client")
+        ip = client[0] if client else "unknown"
+        recent = self.requests.setdefault(ip, deque())
+        while recent and now - recent[0] >= 60:
+            recent.popleft()
+        if len(recent) >= 15:
+            await Response("Too many requests. Please try again later.", status_code=429, headers={"Retry-After": str(max(1, int(60 - (now - recent[0]) + 1))) })(scope, receive, send)
+            return
+        recent.append(now)
+
+        chunks = []
+        size = 0
+        while True:
+            event = await receive()
+            if event["type"] != "http.request":
+                return
+            chunk = event.get("body", b"")
+            size += len(chunk)
+            if size > MAX_CHAT_BODY_BYTES:
+                await Response("Request body too large.", status_code=413)(scope, receive, send)
+                return
+            chunks.append(chunk)
+            if not event.get("more_body", False):
+                break
+        body = b"".join(chunks)
+        delivered = False
+
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+
+app.add_middleware(ChatLimitsMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -262,14 +324,14 @@ OUT_OF_SCOPE_KEYWORDS = [
 
 
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(max_length=MAX_MESSAGE_LENGTH)
 
 
 class CompatibleChatRequest(BaseModel):
-    message: Optional[str] = None
-    query: Optional[str] = None
-    text: Optional[str] = None
-    prompt: Optional[str] = None
+    message: Optional[str] = Field(default=None, max_length=MAX_MESSAGE_LENGTH)
+    query: Optional[str] = Field(default=None, max_length=MAX_MESSAGE_LENGTH)
+    text: Optional[str] = Field(default=None, max_length=MAX_MESSAGE_LENGTH)
+    prompt: Optional[str] = Field(default=None, max_length=MAX_MESSAGE_LENGTH)
 
     def get_message(self) -> str:
         for value in (self.message, self.query, self.text, self.prompt):
@@ -809,6 +871,11 @@ def persist_chat_log(
     record["user_message"] = user_question
     record["final_status"] = final_status
     record["route"] = route
+    if not LOG_MESSAGE_CONTENT:
+        record.pop("answer", None)
+        record.pop("user_message", None)
+        record["user_question"] = ""
+        record["error_message"] = None
     write_chat_log(record)
     write_sqlite_log(record)
 
