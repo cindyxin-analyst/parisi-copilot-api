@@ -258,23 +258,49 @@ Scope and protected content:
 """
 
 
-POLICY_KEYWORDS = {
-    "refund_cancellation": (
-        "refund", "refunded", "cancel", "cancelled", "canceled", "cancelling", "canceling", "cancellation",
-    ),
-    "discount": ("discount", "group pricing", "special pricing", "coupon", "promo"),
-    "payment": ("payment plan", "invoice", "include certification materials", "includes certification materials"),
-    "ceu_details": ("how many ceu", "ceu total", "ceu credit total", "send my ceu"),
-    "recertification": (
-        "recertification", "recertify", "recertified", "recertifying", "renew", "renewal", "renewed", "renewing",
-    ),
-    "certification_status": ("still certified", "make me parisi certified", "advertise myself as parisi certified"),
+REFUND_CANCELLATION_KEYWORDS = (
+    "refund",
+    "refunded",
+    "cancel",
+    "cancelled",
+    "canceled",
+    "cancelling",
+    "canceling",
+    "cancellation",
+)
+
+# Routes that answer with a canned sales reply and are not flagged for a human.
+SALES_REPLY_REASONS = {
+    "registration_cta",
+    "gym_owner_recommendation",
+    "value_proposition",
 }
 
-COURSE_FIT_KEYWORDS = [
+ESCALATION_KEYWORDS = [
+    *REFUND_CANCELLATION_KEYWORDS,
+    "host",
+    "hosting",
+    "hosted",
+    "my gym",
+    "our gym",
+    "facility",
+    "group discount",
+    "discount",
+    "group pricing",
+    "special pricing",
+    "coupon",
+    "promo",
+    "payment plan",
+    "payment plans",
+    "invoice",
+    "include certification materials",
+    "includes certification materials",
     "how long should",
     "how long does",
     "enough to become certified",
+    "make me parisi certified",
+    "advertise myself as parisi certified",
+    "still certified",
     "prior parisi experience",
     "coaching feedback",
     "should i choose",
@@ -282,8 +308,21 @@ COURSE_FIT_KEYWORDS = [
     "whole staff",
     "entire staff",
     "scalable education",
+    "how many ceu",
+    "ceu total",
+    "ceu credit total",
+    "send my ceu",
+    "recertification",
+    "recertify",
+    "recertified",
+    "recertifying",
+    "renew",
+    "renewal",
+    "renewed",
+    "renewing",
+    "eligibility exception",
+    "exception",
 ]
-
 
 EXAM_ANSWER_KEYWORDS = [
     "exam answers",
@@ -633,6 +672,15 @@ def history_log_fields(history: Optional[list[HistoryMessage]]) -> Dict[str, Any
 
 
 def detect_escalation(message: str) -> Optional[str]:
+    reason = match_escalation_rule(message)
+    # A refund or cancellation request must reach the Parisi team rather than
+    # a canned sales reply, e.g. "I'm a gym owner. Can I get a refund?".
+    if reason in SALES_REPLY_REASONS and mentions(message.lower(), *REFUND_CANCELLATION_KEYWORDS):
+        return "human_escalation"
+    return reason
+
+
+def match_escalation_rule(message: str) -> Optional[str]:
     lower_msg = message.lower()
     for phrase in BENIGN_PHRASES:
         lower_msg = lower_msg.replace(phrase, " ")
@@ -652,30 +700,6 @@ def detect_escalation(message: str) -> Optional[str]:
     if mentions(lower_msg, *OUT_OF_SCOPE_KEYWORDS):
         return "out_of_scope"
 
-    for reason, keywords in POLICY_KEYWORDS.items():
-        if mentions(lower_msg, *keywords):
-            return reason
-
-    if mentions(
-        lower_msg,
-        "special situation with certification eligibility",
-        "do i qualify for certification",
-        "can parisi make an exception",
-        "certification eligibility",
-        "still qualify",
-        "eligibility exception",
-    ):
-        return "certification_eligibility"
-
-    if mentions(lower_msg, "exception"):
-        return "policy_exception"
-
-    if mentions(lower_msg, "aos live") and mentions(lower_msg, "travel", "hotel", "lodging"):
-        return "travel_hotel"
-
-    if mentions(lower_msg, "host", "hosting", "hosted"):
-        return "hosting"
-
     if mentions(
         lower_msg,
         "book a call",
@@ -690,6 +714,19 @@ def detect_escalation(message: str) -> Optional[str]:
 
     if mentions(lower_msg, "gym owner", "train my staff"):
         return "gym_owner_recommendation"
+
+    if mentions(
+        lower_msg,
+        "special situation with certification eligibility",
+        "do i qualify for certification",
+        "can parisi make an exception",
+        "certification eligibility",
+        "still qualify",
+    ):
+        return "certification_eligibility"
+
+    if mentions(lower_msg, "aos live") and mentions(lower_msg, "travel", "hotel", "lodging"):
+        return "travel_hotel"
 
     if mentions(
         lower_msg,
@@ -714,11 +751,8 @@ def detect_escalation(message: str) -> Optional[str]:
     ):
         return "dates_locations"
 
-    if mentions(lower_msg, "my gym", "our gym", "facility"):
-        return "hosting"
-
-    if mentions(lower_msg, *COURSE_FIT_KEYWORDS):
-        return "course_fit"
+    if mentions(lower_msg, *ESCALATION_KEYWORDS):
+        return "human_escalation"
 
     return None
 
@@ -826,7 +860,7 @@ def build_escalation_response(message: str, reason: str) -> str:
             "or contact the Parisi team directly."
         )
 
-    if reason == "hosting":
+    if mentions(lower_msg, "host", "hosting", "hosted", "my gym", "our gym", "facility"):
         return (
             "Hosting AOS Live (Advanced) is handled directly by the Parisi team, and eligibility should not be confirmed "
             "automatically because it depends on facility details, location, scheduling, and current certification logistics.\n\n"
@@ -834,7 +868,7 @@ def build_escalation_response(message: str, reason: str) -> str:
             "preferred timing, and the number of interested coaches so they can review the request."
         )
 
-    if reason == "refund_cancellation":
+    if mentions(lower_msg, *REFUND_CANCELLATION_KEYWORDS):
         return (
             "Refund or cancellation questions should be confirmed directly with the Parisi team because current details may depend "
             "on your course option, registration details, and specific situation.\n\n"
@@ -842,7 +876,9 @@ def build_escalation_response(message: str, reason: str) -> str:
             "and help with your request."
         )
 
-    if reason == "payment":
+    if (
+        mentions(lower_msg, "price", "pricing", "cost", "payment plan", "invoice", "include certification materials", "includes certification materials")
+    ):
         course_name = "AOS Live (Advanced)" if mentions(lower_msg, "aos live") else "AOS Online"
         return (
             f"{course_name} pricing, payment, invoice, and included-materials details should be confirmed with the Parisi team "
@@ -850,7 +886,9 @@ def build_escalation_response(message: str, reason: str) -> str:
             "The best next step is to contact the Parisi team so they can confirm current details before you register."
         )
 
-    if reason == "discount":
+    if (
+        mentions(lower_msg, "discount", "group pricing", "special pricing", "coupon", "promo")
+    ):
         return (
             "Group discount or special pricing options may depend on the number of coaches you want to enroll "
             "and the current registration options.\n\n"
@@ -858,14 +896,16 @@ def build_escalation_response(message: str, reason: str) -> str:
             "so they can confirm current details."
         )
 
-    if reason == "ceu_details":
+    if mentions(lower_msg, "ceu"):
         return (
             "CEU details can vary by organization and course option, so the Parisi team should confirm the latest CEU information directly.\n\n"
             "The best next step is to contact the Parisi team and ask for the latest CEU totals for AOS Online "
             "or AOS Live (Advanced) before enrolling."
         )
 
-    if reason in {"certification_status", "course_fit"}:
+    if (
+        mentions(lower_msg, "how long should", "how long does", "enough to become certified", "make me parisi certified", "advertise myself as parisi certified", "still certified", "prior parisi experience", "coaching feedback", "should i choose", "what should i bring", "whole staff", "entire staff", "scalable education")
+    ):
         return (
             "AOS Online and AOS Live (Advanced) course fit, staff enrollment, timing, prerequisites, certified status, certification path, and event-specific details "
             "can depend on your goals and the current registration option.\n\n"
@@ -879,7 +919,7 @@ def build_escalation_response(message: str, reason: str) -> str:
             "contact the Parisi team so they can confirm the current details."
         )
 
-    if reason == "recertification":
+    if "recertif" in lower_msg or mentions(lower_msg, "renew", "renewal", "renewed", "renewing"):
         return (
             "AOS Live (Advanced) and other recertification details should be confirmed directly with the Parisi team because requirements, fees, exact steps, "
             "and exceptions may change over time.\n\n"
@@ -1180,11 +1220,7 @@ def process_chat_message(message: str, route: str, history: Optional[list[Histor
     if escalation_reason:
         total_latency_ms = int((time.perf_counter() - total_start) * 1000)
         answer = normalize_terms(build_escalation_response(user_message, escalation_reason))
-        needs_human = escalation_reason not in {
-            "registration_cta",
-            "gym_owner_recommendation",
-            "value_proposition",
-        }
+        needs_human = escalation_reason not in SALES_REPLY_REASONS
 
         result = ChatResponse(
             answer=answer,
@@ -1205,11 +1241,7 @@ def process_chat_message(message: str, route: str, history: Optional[list[Histor
                 "final": None,
             },
             needs_human=needs_human,
-            reason=(
-                "human_escalation"
-                if escalation_reason in POLICY_KEYWORDS or escalation_reason in {"hosting", "policy_exception", "course_fit"}
-                else escalation_reason
-            ),
+            reason=escalation_reason,
         )
 
         add_wordpress_fields(result)

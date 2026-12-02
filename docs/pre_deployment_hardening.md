@@ -65,10 +65,11 @@ Verified: routing and answer text for all 107 regression questions are identical
 before and after; only the four false positives above changed.
 
 A question such as “I’m a gym owner. Can I get a refund?” now gets the refund
-reply and is flagged for human follow-up. The router checks safety rules first,
-then explicit policy requests before sales recommendations. Regression case
-`REG-108` covers the refund request and `REG-104` covers a gym owner asking
-for a course recommendation.
+reply and is flagged for human follow-up. The change is narrow: only a refund
+or cancellation request overrides the sales replies (sign-up, gym-owner
+recommendation and why-choose-Parisi). All other routing is unchanged.
+Regression case `REG-108` covers the refund request and `REG-104` covers a gym
+owner asking for a course recommendation.
 
 ## 5. Logging and privacy
 
