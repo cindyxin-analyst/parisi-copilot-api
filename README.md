@@ -598,7 +598,7 @@ Expected:
 answer exists
 model_used exists
 fallback_model is gpt-5.4-nano
-fallback_used is false unless fallback was triggered
+fallback_used is true only when the fallback model produced the answer
 latency_seconds exists
 ```
 

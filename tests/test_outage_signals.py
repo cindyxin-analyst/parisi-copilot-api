@@ -69,6 +69,7 @@ class OutageSignalTests(unittest.TestCase):
                         self.assertEqual(self.model.call_count, 2 if enabled else 1)
                         body = response.json()
                         self.assertIn("https://anatomyofspeed.com", body["answer"])
+                        self.assertFalse(body["fallback_used"])
                         if route == "/wp-chat-compatible":
                             for alias in ("message", "text", "response"):
                                 self.assertEqual(body[alias], body["answer"])
@@ -87,6 +88,7 @@ class OutageSignalTests(unittest.TestCase):
                     response = client.post(route, json={field: "What is AOS Online?"})
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.json()["answer"], "Fallback reply.")
+                    self.assertTrue(response.json()["fallback_used"])
                     self.model.reset_mock()
                     response = client.post(route, json={field: "What is the refund policy?"})
                     self.assertEqual(response.status_code, 200)

@@ -498,6 +498,11 @@ def load_parisi_knowledge() -> str:
     return text
 
 
+# Fail at import as well as in the lifespan hook, so the check still runs when a
+# server starts the app with lifespan events turned off.
+load_parisi_knowledge()
+
+
 def build_user_prompt(user_message: str, history: Optional[list[HistoryMessage]] = None) -> str:
     knowledge = load_parisi_knowledge()
     history_text = ""
@@ -1051,7 +1056,8 @@ def require_chat_token(
 def add_wordpress_fields(result: ChatResponse) -> ChatResponse:
     result.answer = normalize_terms(result.answer)
     result.model_used = result.used_model
-    result.fallback_used = result.fallback_triggered
+    # True only when the fallback model wrote the answer, not when it was tried and failed.
+    result.fallback_used = result.fallback_success
     result.latency_seconds = round(result.total_latency_ms / 1000, 3)
     return result
 
