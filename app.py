@@ -709,11 +709,11 @@ def build_escalation_response(message: str, reason: str) -> str:
             "contact the Parisi team so they can confirm the current details."
         )
 
-    if "recertification" in lower_msg or "recertify" in lower_msg or "renew" in lower_msg:
+    if "recertif" in lower_msg or "renew" in lower_msg:
         return (
             "AOS Live (Advanced) and other recertification details should be confirmed directly with the Parisi team because requirements, fees, exact steps, "
             "and exceptions may change over time.\n\n"
-            "The best next step is to contact the Parisi team and ask them to confirm the current recertification process."
+            "The best next step is to contact the Parisi team and ask them to confirm the current process to get recertified."
         )
 
     return (
