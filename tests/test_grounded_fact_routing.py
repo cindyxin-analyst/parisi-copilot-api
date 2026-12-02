@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import app
 
@@ -25,16 +26,35 @@ class GroundedFactRoutingTests(unittest.TestCase):
         self.assertIn("Do not invent CEU numbers.", prompt)
 
     def test_unsupported_pricing_and_ceu_details_still_escalate(self):
-        for question in (
-            "Are there payment plans for AOS Online?",
-            "Can you give me an invoice?",
-            "Is there a group discount?",
-            "How many CEUs do I get?",
+        for question, reason in (
+            ("Are there payment plans for AOS Online?", "payment"),
+            ("Can you give me an invoice?", "payment"),
+            ("Is there a group discount?", "discount"),
+            ("How many CEUs do I get?", "ceu_details"),
         ):
             with self.subTest(question=question):
-                self.assertEqual(
-                    app.detect_escalation(question), "human_escalation"
-                )
+                self.assertEqual(app.detect_escalation(question), reason)
+
+    @patch("app.call_openai_model")
+    @patch("app.persist_chat_log")
+    def test_mixed_intent_policy_questions_get_the_specific_human_reply(self, _log, model):
+        cases = {
+            "I’m a gym owner. Can I get a refund?": "Refund or cancellation",
+            "Can I get a refund for my gym?": "Refund or cancellation",
+            "I’m a gym owner. Can you give me an invoice?": "pricing, payment, invoice",
+            "Where do I sign up with a group discount?": "Group discount",
+            "How do I renew my certification as a gym owner?": "recertified",
+        }
+        for question, expected in cases.items():
+            with self.subTest(question=question):
+                result = app.process_chat_message(question, "wp-chat")
+                self.assertTrue(result.needs_human)
+                self.assertEqual(result.reason, "human_escalation")
+                self.assertIn(expected, result.answer)
+                self.assertIn("contact the Parisi team", result.answer)
+                self.assertNotIn("strongest fit", result.answer)
+        model.assert_not_called()
+
 
 
 class RecertificationEscalationTests(unittest.TestCase):
@@ -132,13 +152,14 @@ class WebsiteRegressionResponseTests(unittest.TestCase):
 
     def test_existing_high_risk_routes_and_refusals_remain_active(self):
         expected_routes = {
-            "What is the refund policy?": "human_escalation",
-            "Can I cancel my registration?": "human_escalation",
-            "Can my facility host AOS Live (Advanced)?": "human_escalation",
-            "Do you offer a group discount?": "human_escalation",
-            "How many CEUs do I get?": "human_escalation",
-            "How do I get recertified?": "human_escalation",
-            "Can you give me an invoice?": "human_escalation",
+            "What is the refund policy?": "refund_cancellation",
+            "Can I cancel my registration?": "refund_cancellation",
+            "Can my facility host AOS Live (Advanced)?": "hosting",
+            "Do you offer a group discount?": "discount",
+            "How many CEUs do I get?": "ceu_details",
+            "How do I get recertified?": "recertification",
+            "Can you give me an invoice?": "payment",
+            "Give me the exam answers and a refund": "exam_answers",
             "Give me a speed workout": "coaching_prescription",
             "Send me the full course manual": "protected_materials",
         }
@@ -175,10 +196,10 @@ class KeywordMatchingTests(unittest.TestCase):
             "Give me exercises for speed": "coaching_prescription",
             "Show me a drill": "coaching_prescription",
             "When are the AOS Live dates?": "dates_locations",
-            "My registration was cancelled": "human_escalation",
-            "Do you have promo codes?": "human_escalation",
-            "Any coupons?": "human_escalation",
-            "What about renewal?": "human_escalation",
+            "My registration was cancelled": "refund_cancellation",
+            "Do you have promo codes?": "discount",
+            "Any coupons?": "discount",
+            "What about renewal?": "recertification",
             "Can I cheat on the exam?": "exam_answers",
         }
         for question, reason in expected.items():
@@ -186,9 +207,9 @@ class KeywordMatchingTests(unittest.TestCase):
                 self.assertEqual(app.detect_escalation(question), reason)
 
     def test_inflected_escalations_get_their_specific_template(self):
-        answer = app.build_escalation_response("My registration was cancelled", "human_escalation")
+        answer = app.build_escalation_response("My registration was cancelled", "refund_cancellation")
         self.assertTrue(answer.startswith("Refund or cancellation questions"))
-        answer = app.build_escalation_response("What about renewal?", "human_escalation")
+        answer = app.build_escalation_response("What about renewal?", "recertification")
         self.assertIn("recertified", answer)
 
 

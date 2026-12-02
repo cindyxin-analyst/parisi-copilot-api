@@ -64,6 +64,12 @@ Existing saved admin settings can override the 20-second default.
 Verified: routing and answer text for all 107 regression questions are identical
 before and after; only the four false positives above changed.
 
+A question such as “I’m a gym owner. Can I get a refund?” now gets the refund
+reply and is flagged for human follow-up. The router checks safety rules first,
+then explicit policy requests before sales recommendations. Regression case
+`REG-108` covers the refund request and `REG-104` covers a gym owner asking
+for a course recommendation.
+
 ## 5. Logging and privacy
 
 | Change | Why | Commit |
@@ -148,7 +154,7 @@ without calling a model.
 ## How to verify
 
 ```bash
-.venv/bin/python -m unittest discover -s tests   # 41 tests
+.venv/bin/python -m unittest discover -s tests
 ```
 
 Tests no longer make real OpenAI calls, though `app.py` still needs
