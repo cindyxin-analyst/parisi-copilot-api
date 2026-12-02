@@ -3,6 +3,10 @@
 Usage:
     python3 scripts/run_regression_tests.py [--base-url URL]
 
+Set ADMIN_TOKEN (and CHAT_API_TOKEN, if the server uses one) in the environment
+when the server has them configured. The admin token is required for /chat
+and lets the run bypass the per-IP chat rate limit.
+
 Reads tests/copilot_regression_questions.csv, POSTs each question to the
 API, applies the same pass/fail rules as the PowerShell script, and writes
 test_results/copilot_regression_results_<timestamp>.csv.
@@ -12,6 +16,7 @@ Exits 1 if any test fails.
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 import time
@@ -146,11 +151,16 @@ def to_bool(value):
 def post_json(url, method, payload):
     """Return (status_code, response_text, error_message)."""
     data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("ADMIN_TOKEN"):
+        headers["X-Admin-Token"] = os.environ["ADMIN_TOKEN"]
+    if os.environ.get("CHAT_API_TOKEN"):
+        headers["X-Chat-Token"] = os.environ["CHAT_API_TOKEN"]
     request = urllib.request.Request(
         url,
         data=data,
         method=method,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(request, timeout=120) as response:

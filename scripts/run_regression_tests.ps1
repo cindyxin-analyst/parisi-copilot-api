@@ -1,5 +1,8 @@
 param(
-    [string]$BaseUrl = "https://parisi-copilot-api.onrender.com"
+    [string]$BaseUrl = "https://parisi-copilot-api.onrender.com",
+    # Required for /chat when the server sets ADMIN_TOKEN; also bypasses the chat rate limit.
+    [string]$AdminToken = $env:ADMIN_TOKEN,
+    [string]$ChatToken = $env:CHAT_API_TOKEN
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,6 +12,9 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $testPath = Join-Path $repoRoot "tests\copilot_regression_questions.csv"
 $resultsDir = Join-Path $repoRoot "test_results"
 $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
+$requestHeaders = @{}
+if ($AdminToken) { $requestHeaders["X-Admin-Token"] = $AdminToken }
+if ($ChatToken) { $requestHeaders["X-Chat-Token"] = $ChatToken }
 $outputPath = Join-Path $resultsDir "copilot_regression_results_$timestamp.csv"
 
 if (-not (Test-Path $testPath)) {
@@ -206,7 +212,7 @@ foreach ($test in $tests) {
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
     try {
-        $response = Invoke-WebRequest -Uri $url -Method $test.method -ContentType "application/json" -Body $body -TimeoutSec 120 -UseBasicParsing
+        $response = Invoke-WebRequest -Uri $url -Method $test.method -Headers $requestHeaders -ContentType "application/json" -Body $body -TimeoutSec 120 -UseBasicParsing
         $stopwatch.Stop()
         $statusCode = [int]$response.StatusCode
         $responseText = [string]$response.Content

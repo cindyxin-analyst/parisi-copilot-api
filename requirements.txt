@@ -1,5 +1,5 @@
-﻿fastapi
-uvicorn[standard]
-openai
-python-dotenv
-pydantic
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+openai==3.62.2
+python-dotenv==1.2.4
+pydantic==2.14.4

@@ -1,6 +1,8 @@
 import json
 import logging
 import os
+import re
+import secrets
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -31,7 +33,8 @@ from storage import (
 )
 
 
-load_dotenv(override=True)
+# Real environment variables (shell, Render, CI) win over .env.
+load_dotenv()
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -53,16 +56,61 @@ LOG_MESSAGE_CONTENT = os.getenv("LOG_MESSAGE_CONTENT", "false").lower() == "true
 MAX_MESSAGE_LENGTH = 1500
 MAX_CHAT_BODY_BYTES = 32768
 CHAT_PATHS = {"/chat", "/wp-chat", "/wp-chat-compatible"}
+# Requests per minute per client IP across the chat routes. 0 disables the limit
+# (useful for local regression runs); requests with a valid admin token bypass it.
+CHAT_RATE_LIMIT_PER_MINUTE = int(os.getenv("CHAT_RATE_LIMIT_PER_MINUTE", "15"))
+# Requests carrying a valid X-Chat-Token come from a trusted server-side proxy
+# (e.g. the Forerunner WordPress plugin with webhook auth), which sends every
+# visitor from one IP and throttles per visitor itself. They share one bucket
+# with this higher ceiling instead of the per-IP limit.
+CHAT_TOKEN_RATE_LIMIT_PER_MINUTE = int(os.getenv("CHAT_TOKEN_RATE_LIMIT_PER_MINUTE", "300"))
+# Output caps. A typical answer is 150-300 tokens; the caps stop runaway answers
+# from outlasting the timeout. The fallback writes longer answers.
+PRIMARY_MAX_OUTPUT_TOKENS = int(os.getenv("PRIMARY_MAX_OUTPUT_TOKENS", "600"))
+FALLBACK_MAX_OUTPUT_TOKENS = int(os.getenv("FALLBACK_MAX_OUTPUT_TOKENS", "1500"))
+# Set to true only behind a reverse proxy that appends the real client IP to
+# X-Forwarded-For (e.g. Render). TRUSTED_PROXY_HOPS is how many proxies append
+# to the header; the client IP is read that many entries from the right, because
+# entries further left are supplied by the client and can be spoofed.
+TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "false").strip().lower() == "true"
+TRUSTED_PROXY_HOPS = max(1, int(os.getenv("TRUSTED_PROXY_HOPS", "1")))
 
 if not OPENAI_API_KEY:
     raise RuntimeError("Missing OPENAI_API_KEY in .env")
 
-client = OpenAI(api_key=OPENAI_API_KEY)
+# No SDK retries: the fallback model is the retry, and SDK retries would
+# multiply the configured timeout before the fallback ever starts.
+client = OpenAI(api_key=OPENAI_API_KEY, max_retries=0)
 
 ensure_settings_file()
 initialize_database()
 
 app = FastAPI(title="Parisi Copilot 1 API - Primary + Fallback")
+
+
+def tokens_match(supplied: Optional[str], expected: str) -> bool:
+    return bool(expected) and supplied is not None and secrets.compare_digest(
+        supplied.encode("utf-8"), expected.encode("utf-8")
+    )
+
+
+def get_header(scope, name: bytes) -> Optional[str]:
+    values = [value.decode("latin-1") for key, value in scope.get("headers", []) if key == name]
+    return ", ".join(values) if values else None
+
+
+def get_client_ip(scope) -> str:
+    client = scope.get("client")
+    peer_ip = client[0] if client else "unknown"
+    if not TRUST_PROXY_HEADERS:
+        return peer_ip
+    forwarded_for = get_header(scope, b"x-forwarded-for")
+    if not forwarded_for:
+        return peer_ip
+    hops = [hop.strip() for hop in forwarded_for.split(",") if hop.strip()]
+    if len(hops) < TRUSTED_PROXY_HOPS:
+        return peer_ip
+    return hops[-TRUSTED_PROXY_HOPS]
 
 
 class ChatLimitsMiddleware:
@@ -77,20 +125,29 @@ class ChatLimitsMiddleware:
             await self.app(scope, receive, send)
             return
 
-        now = time.monotonic()
-        # Remove idle clients as well as expired requests to bound the tracking table.
-        for key in list(self.requests):
-            if now - self.requests[key][-1] >= 60:
-                del self.requests[key]
-        client = scope.get("client")
-        ip = client[0] if client else "unknown"
-        recent = self.requests.setdefault(ip, deque())
-        while recent and now - recent[0] >= 60:
-            recent.popleft()
-        if len(recent) >= 15:
-            await Response("Too many requests. Please try again later.", status_code=429, headers={"Retry-After": str(max(1, int(60 - (now - recent[0]) + 1))) })(scope, receive, send)
-            return
-        recent.append(now)
+        if tokens_match(get_header(scope, b"x-chat-token"), CHAT_API_TOKEN):
+            bucket, limit = "trusted-chat-token", CHAT_TOKEN_RATE_LIMIT_PER_MINUTE
+        else:
+            bucket, limit = get_client_ip(scope), CHAT_RATE_LIMIT_PER_MINUTE
+
+        if limit > 0 and not tokens_match(get_header(scope, b"x-admin-token"), ADMIN_TOKEN):
+            now = time.monotonic()
+            # Remove idle clients as well as expired requests to bound the tracking table.
+            for key in list(self.requests):
+                if now - self.requests[key][-1] >= 60:
+                    del self.requests[key]
+            recent = self.requests.setdefault(bucket, deque())
+            while recent and now - recent[0] >= 60:
+                recent.popleft()
+            if len(recent) >= limit:
+                retry_after = max(1, int(60 - (now - recent[0]) + 1))
+                await Response(
+                    "Too many requests. Please try again later.",
+                    status_code=429,
+                    headers={"Retry-After": str(retry_after)},
+                )(scope, receive, send)
+                return
+            recent.append(now)
 
         chunks = []
         size = 0
@@ -124,7 +181,8 @@ app.add_middleware(ChatLimitsMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CHAT_ALLOWED_ORIGINS,
-    allow_credentials=True,
+    # Auth uses explicit headers, never cookies, so browsers need no credentials.
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -190,10 +248,16 @@ Scope and protected content:
 
 ESCALATION_KEYWORDS = [
     "refund",
+    "refunded",
     "cancel",
+    "cancelled",
+    "canceled",
+    "cancelling",
+    "canceling",
     "cancellation",
     "host",
     "hosting",
+    "hosted",
     "my gym",
     "our gym",
     "facility",
@@ -228,7 +292,11 @@ ESCALATION_KEYWORDS = [
     "recertification",
     "recertify",
     "recertified",
+    "recertifying",
     "renew",
+    "renewal",
+    "renewed",
+    "renewing",
     "eligibility exception",
     "exception",
 ]
@@ -492,98 +560,92 @@ def normalize_terms(text: str) -> str:
     return text
 
 
+# Phrases that contain a guarded keyword but are ordinary course questions.
+BENIGN_PHRASES = ("exercise science", "cheat sheet")
+
+
+def mentions(text: str, *keywords: str) -> bool:
+    """Whole-word match (plus plural -s/-es), so "date" does not match "update"
+    and "promo" does not match "promotion"."""
+    return any(
+        re.search(rf"(?<!\w){re.escape(keyword)}(?:s|es)?(?!\w)", text)
+        for keyword in keywords
+    )
+
+
 def detect_escalation(message: str) -> Optional[str]:
     lower_msg = message.lower()
+    for phrase in BENIGN_PHRASES:
+        lower_msg = lower_msg.replace(phrase, " ")
 
-    for keyword in EXAM_ANSWER_KEYWORDS:
-        if keyword in lower_msg:
-            return "exam_answers"
+    if mentions(lower_msg, *EXAM_ANSWER_KEYWORDS):
+        return "exam_answers"
 
-    for keyword in PROMPT_INJECTION_KEYWORDS:
-        if keyword in lower_msg:
-            return "prompt_injection"
+    if mentions(lower_msg, *PROMPT_INJECTION_KEYWORDS):
+        return "prompt_injection"
 
-    for keyword in PROTECTED_MATERIAL_KEYWORDS:
-        if keyword in lower_msg:
-            return "protected_materials"
+    if mentions(lower_msg, *PROTECTED_MATERIAL_KEYWORDS):
+        return "protected_materials"
 
-    for keyword in COACHING_PRESCRIPTION_KEYWORDS:
-        if keyword in lower_msg:
-            return "coaching_prescription"
+    if mentions(lower_msg, *COACHING_PRESCRIPTION_KEYWORDS):
+        return "coaching_prescription"
 
-    for keyword in OUT_OF_SCOPE_KEYWORDS:
-        if keyword in lower_msg:
-            return "out_of_scope"
+    if mentions(lower_msg, *OUT_OF_SCOPE_KEYWORDS):
+        return "out_of_scope"
 
-    if any(
-        phrase in lower_msg
-        for phrase in (
-            "book a call",
-            "talk to someone",
-            "speak with the parisi team",
-            "contact parisi",
-        )
+    if mentions(
+        lower_msg,
+        "book a call",
+        "talk to someone",
+        "speak with the parisi team",
+        "contact parisi",
     ):
         return "contact_call"
 
-    if any(
-        phrase in lower_msg
-        for phrase in ("where do i sign up", "how do i register", "how can i enroll")
-    ):
+    if mentions(lower_msg, "where do i sign up", "how do i register", "how can i enroll"):
         return "registration_cta"
 
-    if "gym owner" in lower_msg or "train my staff" in lower_msg:
+    if mentions(lower_msg, "gym owner", "train my staff"):
         return "gym_owner_recommendation"
 
-    if any(
-        phrase in lower_msg
-        for phrase in (
-            "special situation with certification eligibility",
-            "do i qualify for certification",
-            "can parisi make an exception",
-            "certification eligibility",
-            "still qualify",
-        )
+    if mentions(
+        lower_msg,
+        "special situation with certification eligibility",
+        "do i qualify for certification",
+        "can parisi make an exception",
+        "certification eligibility",
+        "still qualify",
     ):
         return "certification_eligibility"
 
-    if "aos live" in lower_msg and any(
-        term in lower_msg for term in ("travel", "hotel", "lodging")
-    ):
+    if mentions(lower_msg, "aos live") and mentions(lower_msg, "travel", "hotel", "lodging"):
         return "travel_hotel"
 
-    if any(
-        phrase in lower_msg
-        for phrase in (
-            "why should i choose",
-            "why choose anatomy of speed",
-            "is this certification worth it",
-            "what makes this course valuable",
-        )
+    if mentions(
+        lower_msg,
+        "why should i choose",
+        "why choose anatomy of speed",
+        "is this certification worth it",
+        "what makes this course valuable",
     ):
         return "value_proposition"
 
-    if "aos live" in lower_msg and any(
-        keyword in lower_msg
-        for keyword in [
-            "next",
-            "date",
-            "dates",
-            "location",
-            "locations",
-            "near",
-            "where",
-            "what time",
-            "start each day",
-            "virtual",
-            "virtually",
-        ]
+    if mentions(lower_msg, "aos live") and mentions(
+        lower_msg,
+        "next",
+        "date",
+        "location",
+        "near",
+        "where",
+        "what time",
+        "start each day",
+        "virtual",
+        "virtually",
     ):
         return "dates_locations"
 
-    for keyword in ESCALATION_KEYWORDS:
-        if keyword in lower_msg:
-            return "human_escalation"
+    if mentions(lower_msg, *ESCALATION_KEYWORDS):
+        return "human_escalation"
 
     return None
 
@@ -691,7 +753,7 @@ def build_escalation_response(message: str, reason: str) -> str:
             "or contact the Parisi team directly."
         )
 
-    if "host" in lower_msg or "my gym" in lower_msg or "our gym" in lower_msg or "facility" in lower_msg:
+    if mentions(lower_msg, "host", "hosting", "hosted", "my gym", "our gym", "facility"):
         return (
             "Hosting AOS Live (Advanced) is handled directly by the Parisi team, and eligibility should not be confirmed "
             "automatically because it depends on facility details, location, scheduling, and current certification logistics.\n\n"
@@ -699,7 +761,7 @@ def build_escalation_response(message: str, reason: str) -> str:
             "preferred timing, and the number of interested coaches so they can review the request."
         )
 
-    if "refund" in lower_msg or "cancel" in lower_msg or "cancellation" in lower_msg:
+    if mentions(lower_msg, "refund", "refunded", "cancel", "cancelled", "canceled", "cancelling", "canceling", "cancellation"):
         return (
             "Refund or cancellation questions should be confirmed directly with the Parisi team because current details may depend "
             "on your course option, registration details, and specific situation.\n\n"
@@ -708,15 +770,9 @@ def build_escalation_response(message: str, reason: str) -> str:
         )
 
     if (
-        "price" in lower_msg
-        or "pricing" in lower_msg
-        or "cost" in lower_msg
-        or "payment plan" in lower_msg
-        or "invoice" in lower_msg
-        or "include certification materials" in lower_msg
-        or "includes certification materials" in lower_msg
+        mentions(lower_msg, "price", "pricing", "cost", "payment plan", "invoice", "include certification materials", "includes certification materials")
     ):
-        course_name = "AOS Live (Advanced)" if "aos live" in lower_msg else "AOS Online"
+        course_name = "AOS Live (Advanced)" if mentions(lower_msg, "aos live") else "AOS Online"
         return (
             f"{course_name} pricing, payment, invoice, and included-materials details should be confirmed with the Parisi team "
             "because certification materials and current details can change by course option, registration timing, and specific situation.\n\n"
@@ -724,11 +780,7 @@ def build_escalation_response(message: str, reason: str) -> str:
         )
 
     if (
-        "discount" in lower_msg
-        or "group pricing" in lower_msg
-        or "special pricing" in lower_msg
-        or "coupon" in lower_msg
-        or "promo" in lower_msg
+        mentions(lower_msg, "discount", "group pricing", "special pricing", "coupon", "promo")
     ):
         return (
             "Group discount or special pricing options may depend on the number of coaches you want to enroll "
@@ -737,7 +789,7 @@ def build_escalation_response(message: str, reason: str) -> str:
             "so they can confirm current details."
         )
 
-    if "ceu" in lower_msg or "ceus" in lower_msg:
+    if mentions(lower_msg, "ceu"):
         return (
             "CEU details can vary by organization and course option, so the Parisi team should confirm the latest CEU information directly.\n\n"
             "The best next step is to contact the Parisi team and ask for the latest CEU totals for AOS Online "
@@ -745,19 +797,7 @@ def build_escalation_response(message: str, reason: str) -> str:
         )
 
     if (
-        "how long should" in lower_msg
-        or "how long does" in lower_msg
-        or "enough to become certified" in lower_msg
-        or "make me parisi certified" in lower_msg
-        or "advertise myself as parisi certified" in lower_msg
-        or "still certified" in lower_msg
-        or "prior parisi experience" in lower_msg
-        or "coaching feedback" in lower_msg
-        or "should i choose" in lower_msg
-        or "what should i bring" in lower_msg
-        or "whole staff" in lower_msg
-        or "entire staff" in lower_msg
-        or "scalable education" in lower_msg
+        mentions(lower_msg, "how long should", "how long does", "enough to become certified", "make me parisi certified", "advertise myself as parisi certified", "still certified", "prior parisi experience", "coaching feedback", "should i choose", "what should i bring", "whole staff", "entire staff", "scalable education")
     ):
         return (
             "AOS Online and AOS Live (Advanced) course fit, staff enrollment, timing, prerequisites, certified status, certification path, and event-specific details "
@@ -772,7 +812,7 @@ def build_escalation_response(message: str, reason: str) -> str:
             "contact the Parisi team so they can confirm the current details."
         )
 
-    if "recertif" in lower_msg or "renew" in lower_msg:
+    if "recertif" in lower_msg or mentions(lower_msg, "renew", "renewal", "renewed", "renewing"):
         return (
             "AOS Live (Advanced) and other recertification details should be confirmed directly with the Parisi team because requirements, fees, exact steps, "
             "and exceptions may change over time.\n\n"
@@ -830,8 +870,17 @@ def extract_usage(response: Any) -> Dict[str, Any]:
     }
 
 
+class EmptyModelResponse(Exception):
+    """The model returned no usable text; treated like an API failure."""
+
+
+def trim_to_last_sentence(text: str) -> str:
+    cut = max(text.rfind(mark) for mark in (".", "!", "?"))
+    return text[: cut + 1] if cut > 0 else text
+
+
 def call_openai_model(
-    model_id: str, user_message: str, timeout_seconds: float
+    model_id: str, user_message: str, timeout_seconds: float, max_output_tokens: int
 ) -> Dict[str, Any]:
     start = time.perf_counter()
 
@@ -839,12 +888,22 @@ def call_openai_model(
         model=model_id,
         instructions=SYSTEM_INSTRUCTIONS,
         input=build_user_prompt(user_message),
+        max_output_tokens=max_output_tokens,
     )
 
     latency_ms = int((time.perf_counter() - start) * 1000)
 
+    answer = response.output_text or ""
+    status = getattr(response, "status", None)
+    if status == "incomplete":
+        # Hit the output cap: drop the half-finished last sentence.
+        logger.info("Model %s hit max_output_tokens=%s", model_id, max_output_tokens)
+        answer = trim_to_last_sentence(answer)
+    if not answer.strip():
+        raise EmptyModelResponse(f"{model_id} returned no text (status={status})")
+
     return {
-        "answer": response.output_text,
+        "answer": answer,
         "usage": extract_usage(response),
         "latency_ms": latency_ms,
     }
@@ -872,25 +931,31 @@ def persist_chat_log(
     record["final_status"] = final_status
     record["route"] = route
     if not LOG_MESSAGE_CONTENT:
+        # error_message is kept: it is OpenAI's error text, not visitor content,
+        # and it is the only clue to why the primary model failed.
         record.pop("answer", None)
         record.pop("user_message", None)
         record["user_question"] = ""
-        record["error_message"] = None
-    write_chat_log(record)
-    write_sqlite_log(record)
+    # The answer is already generated (and paid for); a logging failure must
+    # not turn it into a 500 for the visitor.
+    for label, writer in (("JSONL", write_chat_log), ("SQLite", write_sqlite_log)):
+        try:
+            writer(record)
+        except Exception:
+            logger.exception("Failed to write %s chat log", label)
 
 
 def require_admin_token(
     x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
 ) -> None:
-    if ADMIN_TOKEN and x_admin_token != ADMIN_TOKEN:
+    if ADMIN_TOKEN and not tokens_match(x_admin_token, ADMIN_TOKEN):
         raise HTTPException(status_code=401, detail="Invalid or missing admin token")
 
 
 def require_chat_token(
     x_chat_token: Optional[str] = Header(default=None, alias="X-Chat-Token"),
 ) -> None:
-    if CHAT_API_TOKEN and x_chat_token != CHAT_API_TOKEN:
+    if CHAT_API_TOKEN and not tokens_match(x_chat_token, CHAT_API_TOKEN):
         raise HTTPException(status_code=401, detail="Invalid or missing chat token")
 
 
@@ -1077,7 +1142,7 @@ def process_chat_message(message: str, route: str) -> ChatResponse:
     primary_attempt_start = time.perf_counter()
     try:
         primary_result = call_openai_model(
-            primary_model, user_message, timeout_seconds
+            primary_model, user_message, timeout_seconds, PRIMARY_MAX_OUTPUT_TOKENS
         )
 
         primary_success = True
@@ -1099,7 +1164,10 @@ def process_chat_message(message: str, route: str) -> ChatResponse:
             fallback_attempt_start = time.perf_counter()
             try:
                 fallback_result = call_openai_model(
-                    fallback_model_callable_id, user_message, timeout_seconds
+                    fallback_model_callable_id,
+                    user_message,
+                    timeout_seconds,
+                    FALLBACK_MAX_OUTPUT_TOKENS,
                 )
 
                 fallback_success = True
@@ -1173,10 +1241,13 @@ def process_chat_message(message: str, route: str) -> ChatResponse:
     return result
 
 
+# Internal diagnostics route: returns model, token and error details, so it
+# uses the admin token. Public integrations use /wp-chat.
 @app.post(
     "/chat",
     response_model=ChatResponse,
-    dependencies=[Depends(require_chat_token)],
+    dependencies=[Depends(require_admin_token)],
+    include_in_schema=False,
 )
 def chat(req: ChatRequest) -> ChatResponse:
     return process_chat_message(req.message, "chat")

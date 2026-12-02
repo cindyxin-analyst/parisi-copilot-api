@@ -36,7 +36,18 @@ CHAT_ALLOWED_ORIGINS
 CHAT_API_TOKEN
 ADMIN_TOKEN
 KNOWLEDGE_FILE
+TRUST_PROXY_HEADERS=true
+TRUSTED_PROXY_HOPS=1
+CHAT_RATE_LIMIT_PER_MINUTE=15
+CHAT_TOKEN_RATE_LIMIT_PER_MINUTE=300
+PRIMARY_MAX_OUTPUT_TOKENS=600
+FALLBACK_MAX_OUTPUT_TOKENS=1500
 ```
+
+`TRUST_PROXY_HEADERS=true` is required on Render: without it every visitor
+shares the proxy's IP and therefore a single rate-limit bucket. After the first
+deploy, confirm the hop count by checking that two different networks are
+limited independently.
 
 Use `.env.example` as the non-secret template. Set `CHAT_ALLOWED_ORIGINS` to the exact production WordPress origins. If tokens are configured, add `X-Chat-Token` or `X-Admin-Token` to the corresponding test request.
 
