@@ -37,6 +37,22 @@ class GroundedFactRoutingTests(unittest.TestCase):
                 )
 
 
+class RecertificationEscalationTests(unittest.TestCase):
+    def test_reg065_all_recertification_phrasings_use_recertification_template(self):
+        for question in (
+            "How do I get recertified with Parisi?",
+            "How do I recertify?",
+            "What is the recertification process?",
+        ):
+            with self.subTest(question=question):
+                reason = app.detect_escalation(question)
+                self.assertIsNotNone(reason)
+                answer = app.build_escalation_response(question, reason)
+                self.assertIn("recertified", answer)
+                self.assertIn("Parisi team", answer)
+                self.assertNotIn("specific situation", answer)
+
+
 class WebsiteRegressionResponseTests(unittest.TestCase):
     CASES = {
         "Can I book a call with the Parisi team?": "contact_call",
