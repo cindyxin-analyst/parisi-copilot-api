@@ -1,7 +1,8 @@
 # Pre-deployment hardening: running change log
 
-Branches: `bounded-usage` (merged in #10, §1–7) and `remember-conversation`
-(§8). Updated as work lands; one entry per change, newest
+Branches: `bounded-usage` (merged in #10, §1–7), `remember-conversation`
+(merged in #12, §8), and `fix/knowledge-validation-and-chat-503` (§9).
+Updated as work lands; one entry per change, newest
 commits at the bottom of each section.
 
 | Commit | Summary |
@@ -115,12 +116,29 @@ keeps no conversation state, so it cannot tell a real earlier answer from a
 made-up one. The changes have not yet been deployed or verified with a live
 model conversation.
 
+## 9. Knowledge file validation and chat outages
+
+| Condition | API behavior |
+|---|---|
+| The approved brief is missing, unreadable, invalid UTF-8, or blank at startup | Startup fails with an error identifying `KNOWLEDGE_FILE`. |
+| The brief becomes unusable while the API is running | `/health` and WordPress questions that need the brief return 503. Restoring the brief restores service without a restart. |
+| All enabled model calls fail | `/wp-chat` and `/wp-chat-compatible` return 503 with the usual JSON fields and a Parisi contact message. Provider errors are recorded in the logs. |
+| The fallback answers, or a scripted reply handles the question | The WordPress endpoints return 200. |
+
+The widget calls the API directly. A local check with Forerunner 2.9.1's
+response parser confirmed that both `auto` and `answer` select the contact
+message from the API's 503 body. The local demo also renders a contact link.
+After deployment to the new production server, use the test WordPress page
+to send “What is AOS Online?” and confirm a 200 with a course answer.
+Monitor 503s on the chat routes for model outages. `/health` checks the brief
+without calling a model.
+
 ---
 
 ## How to verify
 
 ```bash
-.venv/bin/python -m unittest discover -s tests   # 37 tests
+.venv/bin/python -m unittest discover -s tests   # 41 tests
 ```
 
 Tests no longer make real OpenAI calls, though `app.py` still needs

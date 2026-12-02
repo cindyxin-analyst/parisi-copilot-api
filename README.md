@@ -60,10 +60,13 @@ The backend is designed so Kurt or the team can later connect a WordPress chat p
   - `fallback_used`
   - `latency_seconds`
 
+Both WordPress endpoints return HTTP 503 when the model needs the course brief and cannot read it, or when all enabled model attempts fail. The JSON keeps its usual fields, with a visitor-safe contact message in `answer`. The compatible endpoint also includes it in `message`, `text`, and `response`. Successful fallback answers and scripted replies return HTTP 200. Monitor chat 503s for generation outages. [Forerunner integration details](docs/wordpress_plugin_compatibility.md#forerunner-outage-handling)
+
 ### Health Check
 
 - `GET /health`
-- Confirms the API is running and shows current model configuration
+- Startup requires a readable UTF-8 `KNOWLEDGE_FILE` containing non-whitespace text.
+- After startup, this endpoint rechecks the brief on disk and returns 503 if it becomes unavailable. A healthy response includes the current model configuration. The check makes no model call.
 
 ### Admin Dashboard
 
@@ -595,7 +598,7 @@ Expected:
 answer exists
 model_used exists
 fallback_model is gpt-5.4-nano
-fallback_used is false unless fallback was triggered
+fallback_used is true only when the fallback model produced the answer
 latency_seconds exists
 ```
 

@@ -19,3 +19,11 @@ Implementation notes:
 - Botpress documents arbitrary URL, method, headers, and body support in its HTTP Request integration, and API calls via Axios in Execute Code.
 
 References: [Botpress HTTP Request integration](https://botpress.com/en/integrations/http-request), [Botpress Execute Code](https://botpress.com/docs/studio/concepts/cards/execute-code/), [ChatBot.com webhook contract](https://www.chatbot.com/docs/webhooks/), [ChatBot.com webhook setup](https://www.chatbot.com/help/webhooks/setting-up-your-webhook/).
+
+### Forerunner outage handling
+
+In Forerunner AI Live Chat 2.9.1, the direct webhook widget parses JSON even on HTTP 503. With the response field set to `auto` or `answer`, it can display the API's outage message and turn its HTTPS address into a contact link. If Pro retries are enabled, it can retry a 503 before displaying the reply. A widget timeout can also occur before a response arrives and shows the widget's own retry message. [Widget source](https://plugins.svn.wordpress.org/forerunner-ai-live-chat/tags/2.9.1/assets/chat-widget.js)
+
+With the WordPress webhook proxy enabled, the proxy preserves the upstream 503 but replaces its body with a WordPress error. A site using the proxy needs a WordPress-side contact link or error handler for visitors to see the contact option. [Proxy source](https://plugins.svn.wordpress.org/forerunner-ai-live-chat/tags/2.9.1/forerunner-ai-live-chat.php)
+
+For the production rollout, point the widget on the test WordPress page at the new server's `/wp-chat` URL. Send “What is AOS Online?” and confirm the browser receives HTTP 200 and the widget displays a course answer. The outage cases are covered by the local API tests.
