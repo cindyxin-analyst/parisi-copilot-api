@@ -58,7 +58,7 @@ $body = @{ message = "What is AOS Online?" } | ConvertTo-Json -Compress
 Invoke-ApiTest "GET /health" "GET" "/health" -Validate {
     param($r) @{ Passed = ($r.status -eq "ok"); Notes = "status=$($r.status)" }
 }
-Invoke-ApiTest "POST /chat" "POST" "/chat" $chatHeaders $body -Validate {
+Invoke-ApiTest "POST /chat" "POST" "/chat" $adminHeaders $body -Validate {
     param($r)
     $fullMetadata = $null -ne $r.PSObject.Properties["primary_model"] -and
         $null -ne $r.PSObject.Properties["token_usage"] -and

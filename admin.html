@@ -422,7 +422,7 @@
       $("fallback_model").value = settings.fallback_model || "";
       $("fallback_model_callable_id").value =
         settings.fallback_model_callable_id || settings.fallback_model || "";
-      $("timeout_seconds").value = settings.timeout_seconds ?? 20;
+      $("timeout_seconds").value = settings.timeout_seconds ?? 12;
       $("fallback_enabled").checked = Boolean(settings.fallback_enabled);
     }
 
@@ -453,6 +453,59 @@
       }
     }
 
+    function renderTelemetryAndLogs(telemetry, errorData) {
+      $("metrics").innerHTML = [
+        buildMetric("Today input tokens", telemetry.today_input_tokens),
+        buildMetric("Today output tokens", telemetry.today_output_tokens),
+        buildMetric("Today total tokens", telemetry.today_total_tokens),
+        buildMetric("Today requests", telemetry.today_requests),
+        buildMetric("Month input tokens", telemetry.month_input_tokens),
+        buildMetric("Month output tokens", telemetry.month_output_tokens),
+        buildMetric("Month total tokens", telemetry.month_total_tokens),
+        buildMetric("Month requests", telemetry.month_requests),
+        buildMetric("All-time requests", telemetry.total_requests)
+      ].join("");
+
+      $("fallback_metrics").innerHTML =
+        buildMetric("Fallback used", `${telemetry.fallback_used_count} times`) +
+        buildMetric("Fallback rate", `${telemetry.fallback_rate}%`);
+
+      const reasons = telemetry.fallback_error_reasons || [];
+
+      $("reasons").innerHTML = reasons.length
+        ? reasons
+            .map((reason) => {
+              return `<li>${escapeHtml(reason.error_type)}: ${escapeHtml(reason.count)}</li>`;
+            })
+            .join("")
+        : "<li>No fallback triggers recorded.</li>";
+
+      const rows = errorData.errors || [];
+
+      $("logs").innerHTML = rows.length
+        ? rows
+            .map((row) => {
+              return `
+                <tr>
+                  <td>${escapeHtml(row.timestamp)}</td>
+                  <td class="question">${escapeHtml(row.user_question)}</td>
+                  <td>${escapeHtml(row.primary_model)}</td>
+                  <td>${escapeHtml(row.fallback_model)}</td>
+                  <td>${escapeHtml(row.used_model || "—")}</td>
+                  <td>${row.primary_success ? "Yes" : "No"}</td>
+                  <td>${row.fallback_triggered ? "Yes" : "No"}</td>
+                  <td>${row.fallback_success ? "Yes" : "No"}</td>
+                  <td>${escapeHtml(row.error_type || "—")}</td>
+                  <td>${escapeHtml(row.final_status || "—")}</td>
+                  <td>${escapeHtml(row.total_latency_ms ?? "—")} ms</td>
+                  <td>${escapeHtml(row.total_tokens ?? "—")}</td>
+                </tr>
+              `;
+            })
+            .join("")
+        : '<tr><td colspan="12">No errors or fallback events recorded.</td></tr>';
+    }
+
     async function loadDashboard() {
       $("refresh").disabled = true;
       setStatus("dashboard_status", "Loading dashboard...");
@@ -466,56 +519,7 @@
 
         populateSettings(settings);
 
-        $("metrics").innerHTML = [
-          buildMetric("Today input tokens", telemetry.today_input_tokens),
-          buildMetric("Today output tokens", telemetry.today_output_tokens),
-          buildMetric("Today total tokens", telemetry.today_total_tokens),
-          buildMetric("Today requests", telemetry.today_requests),
-          buildMetric("Month input tokens", telemetry.month_input_tokens),
-          buildMetric("Month output tokens", telemetry.month_output_tokens),
-          buildMetric("Month total tokens", telemetry.month_total_tokens),
-          buildMetric("Month requests", telemetry.month_requests),
-          buildMetric("All-time requests", telemetry.total_requests)
-        ].join("");
-
-        $("fallback_metrics").innerHTML =
-          buildMetric("Fallback used", `${telemetry.fallback_used_count} times`) +
-          buildMetric("Fallback rate", `${telemetry.fallback_rate}%`);
-
-        const reasons = telemetry.fallback_error_reasons || [];
-
-        $("reasons").innerHTML = reasons.length
-          ? reasons
-              .map((reason) => {
-                return `<li>${escapeHtml(reason.error_type)}: ${escapeHtml(reason.count)}</li>`;
-              })
-              .join("")
-          : "<li>No fallback triggers recorded.</li>";
-
-        const rows = errorData.errors || [];
-
-        $("logs").innerHTML = rows.length
-          ? rows
-              .map((row) => {
-                return `
-                  <tr>
-                    <td>${escapeHtml(row.timestamp)}</td>
-                    <td class="question">${escapeHtml(row.user_question)}</td>
-                    <td>${escapeHtml(row.primary_model)}</td>
-                    <td>${escapeHtml(row.fallback_model)}</td>
-                    <td>${escapeHtml(row.used_model || "—")}</td>
-                    <td>${row.primary_success ? "Yes" : "No"}</td>
-                    <td>${row.fallback_triggered ? "Yes" : "No"}</td>
-                    <td>${row.fallback_success ? "Yes" : "No"}</td>
-                    <td>${escapeHtml(row.error_type || "—")}</td>
-                    <td>${escapeHtml(row.final_status || "—")}</td>
-                    <td>${escapeHtml(row.total_latency_ms ?? "—")} ms</td>
-                    <td>${escapeHtml(row.total_tokens ?? "—")}</td>
-                  </tr>
-                `;
-              })
-              .join("")
-          : '<tr><td colspan="12">No errors or fallback events recorded.</td></tr>';
+        renderTelemetryAndLogs(telemetry, errorData);
 
         setStatus("dashboard_status", "Dashboard updated.", "success");
       } catch (error) {
@@ -570,56 +574,7 @@
           api("/admin/errors?limit=50")
         ]);
 
-        $("metrics").innerHTML = [
-          buildMetric("Today input tokens", telemetry.today_input_tokens),
-          buildMetric("Today output tokens", telemetry.today_output_tokens),
-          buildMetric("Today total tokens", telemetry.today_total_tokens),
-          buildMetric("Today requests", telemetry.today_requests),
-          buildMetric("Month input tokens", telemetry.month_input_tokens),
-          buildMetric("Month output tokens", telemetry.month_output_tokens),
-          buildMetric("Month total tokens", telemetry.month_total_tokens),
-          buildMetric("Month requests", telemetry.month_requests),
-          buildMetric("All-time requests", telemetry.total_requests)
-        ].join("");
-
-        $("fallback_metrics").innerHTML =
-          buildMetric("Fallback used", `${telemetry.fallback_used_count} times`) +
-          buildMetric("Fallback rate", `${telemetry.fallback_rate}%`);
-
-        const reasons = telemetry.fallback_error_reasons || [];
-
-        $("reasons").innerHTML = reasons.length
-          ? reasons
-              .map((reason) => {
-                return `<li>${escapeHtml(reason.error_type)}: ${escapeHtml(reason.count)}</li>`;
-              })
-              .join("")
-          : "<li>No fallback triggers recorded.</li>";
-
-        const rows = errorData.errors || [];
-
-        $("logs").innerHTML = rows.length
-          ? rows
-              .map((row) => {
-                return `
-                  <tr>
-                    <td>${escapeHtml(row.timestamp)}</td>
-                    <td class="question">${escapeHtml(row.user_question)}</td>
-                    <td>${escapeHtml(row.primary_model)}</td>
-                    <td>${escapeHtml(row.fallback_model)}</td>
-                    <td>${escapeHtml(row.used_model || "—")}</td>
-                    <td>${row.primary_success ? "Yes" : "No"}</td>
-                    <td>${row.fallback_triggered ? "Yes" : "No"}</td>
-                    <td>${row.fallback_success ? "Yes" : "No"}</td>
-                    <td>${escapeHtml(row.error_type || "—")}</td>
-                    <td>${escapeHtml(row.final_status || "—")}</td>
-                    <td>${escapeHtml(row.total_latency_ms ?? "—")} ms</td>
-                    <td>${escapeHtml(row.total_tokens ?? "—")}</td>
-                  </tr>
-                `;
-              })
-              .join("")
-          : '<tr><td colspan="12">No errors or fallback events recorded.</td></tr>';
+        renderTelemetryAndLogs(telemetry, errorData);
       } catch (error) {
         console.error("Telemetry/log refresh failed:", error);
         setStatus("dashboard_status", error.message, "error");

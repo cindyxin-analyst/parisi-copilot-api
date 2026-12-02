@@ -159,5 +159,38 @@ class WebsiteRegressionResponseTests(unittest.TestCase):
         )
 
 
+class KeywordMatchingTests(unittest.TestCase):
+    def test_substring_false_positives_reach_generation(self):
+        for question in (
+            "Does AOS Online cover exercise science?",
+            "Is there a promotion running for AOS Online?",
+            "Do I need a cheat sheet?",
+            "Can I update my AOS Live registration?",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(app.detect_escalation(question))
+
+    def test_plurals_and_inflections_still_escalate(self):
+        expected = {
+            "Give me exercises for speed": "coaching_prescription",
+            "Show me a drill": "coaching_prescription",
+            "When are the AOS Live dates?": "dates_locations",
+            "My registration was cancelled": "human_escalation",
+            "Do you have promo codes?": "human_escalation",
+            "Any coupons?": "human_escalation",
+            "What about renewal?": "human_escalation",
+            "Can I cheat on the exam?": "exam_answers",
+        }
+        for question, reason in expected.items():
+            with self.subTest(question=question):
+                self.assertEqual(app.detect_escalation(question), reason)
+
+    def test_inflected_escalations_get_their_specific_template(self):
+        answer = app.build_escalation_response("My registration was cancelled", "human_escalation")
+        self.assertTrue(answer.startswith("Refund or cancellation questions"))
+        answer = app.build_escalation_response("What about renewal?", "human_escalation")
+        self.assertIn("recertified", answer)
+
+
 if __name__ == "__main__":
     unittest.main()

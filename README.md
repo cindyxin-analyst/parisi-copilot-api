@@ -21,8 +21,8 @@ The backend is designed so Kurt or the team can later connect a WordPress chat p
 ### Chatbot API
 
 - `POST /chat`
-- Full chatbot response with model metadata, latency, token usage, fallback status, and error information
-- Used by the local chatbot demo page
+- Internal diagnostics route: full response with model metadata, latency, token usage, fallback status, and error information
+- Requires `X-Admin-Token` when `ADMIN_TOKEN` is set, and is hidden from the OpenAPI docs. Public integrations use `/wp-chat`.
 
 ### WordPress-Friendly API
 
@@ -57,7 +57,31 @@ The user does not manually select the fallback model.
 
 ### Logging
 
-The system logs every chat request into SQLite for dashboard reporting.
+The system records operational metrics in SQLite and JSONL for dashboard reporting.
+Visitor questions, answers, and error details are omitted by default. Set
+`LOG_MESSAGE_CONTENT=true` explicitly to include them in new records. Existing
+logs are not removed by this setting.
+
+Chat messages are limited to 1,500 characters and request bodies to 32 KiB.
+Answers are capped at `PRIMARY_MAX_OUTPUT_TOKENS` (default 600) and
+`FALLBACK_MAX_OUTPUT_TOKENS` (default 1500); a capped answer is trimmed to its
+last complete sentence, and an empty answer counts as a model failure.
+The three chat endpoints share a limit of `CHAT_RATE_LIMIT_PER_MINUTE`
+(default 15) requests per minute per client IP; excess requests return HTTP 429
+with a `Retry-After` header. `0` disables the limit, and requests carrying a
+valid `X-Admin-Token` bypass it (used by the regression suite).
+Requests with a valid `X-Chat-Token` come from a trusted server-side proxy
+(the Forerunner plugin with webhook auth, which throttles per visitor itself);
+they share one bucket of `CHAT_TOKEN_RATE_LIMIT_PER_MINUTE` (default 300). The limiter is
+in-memory: each worker or instance has its own counters, which reset on restart.
+
+Behind a reverse proxy (Render), every request arrives from the proxy's address,
+so set `TRUST_PROXY_HEADERS=true`. The client IP is then read from
+`X-Forwarded-For`, counting `TRUSTED_PROXY_HOPS` (default 1) entries from the
+right; entries further left are client-supplied and ignored, so they cannot be
+spoofed to escape the limit. Do not enable this when the app is reachable
+without the proxy. Server-side WordPress integrations may share one IP across
+visitors.
 
 ---
 
@@ -91,7 +115,7 @@ PRIMARY_MODEL=gpt-4o-mini
 FALLBACK_MODEL=gpt-5.4-nano
 
 # Actual callable fallback model ID used internally
-FALLBACK_MODEL_CALLABLE_ID=gpt-5-nano
+FALLBACK_MODEL_CALLABLE_ID=gpt-5.4-nano
 
 MODEL_TIMEOUT_SECONDS=20
 FALLBACK_ENABLED=true
@@ -105,7 +129,7 @@ Expected `/health` output:
   "service": "parisi-copilot-api",
   "primary_model": "gpt-4o-mini",
   "fallback_model": "gpt-5.4-nano",
-  "fallback_model_callable_id": "gpt-5-nano",
+  "fallback_model_callable_id": "gpt-5.4-nano",
   "fallback_enabled": true
 }
 ```
@@ -176,7 +200,7 @@ OPENAI_API_KEY=your_openai_api_key_here
 
 PRIMARY_MODEL=gpt-4o-mini
 FALLBACK_MODEL=gpt-5.4-nano
-FALLBACK_MODEL_CALLABLE_ID=gpt-5-nano
+FALLBACK_MODEL_CALLABLE_ID=gpt-5.4-nano
 MODEL_TIMEOUT_SECONDS=20
 FALLBACK_ENABLED=true
 
@@ -247,10 +271,11 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/health"
 
 ---
 
-### 8.2 Full Chat Endpoint
+### 8.2 Full Chat Endpoint (internal)
 
 ```http
 POST /chat
+X-Admin-Token: your_admin_token   # required when ADMIN_TOKEN is set
 ```
 
 Request:
@@ -522,7 +547,7 @@ Expected:
 status: ok
 primary_model: gpt-4o-mini
 fallback_model: gpt-5.4-nano
-fallback_model_callable_id: gpt-5-nano
+fallback_model_callable_id: gpt-5.4-nano
 fallback_enabled: True
 ```
 
@@ -622,8 +647,8 @@ primary_success: false
 fallback_triggered: true
 fallback_success: true
 fallback_model: gpt-5.4-nano
-fallback_model_callable_id: gpt-5-nano
-used_model: gpt-5-nano
+fallback_model_callable_id: gpt-5.4-nano
+used_model: gpt-5.4-nano
 ```
 
 After testing, restore:

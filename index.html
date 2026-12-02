@@ -222,7 +222,12 @@ How can I help you today?
   </div>
 
   <script>
-    const API_URL = "http://127.0.0.1:8000/chat";
+    // Same origin when the page is served by the API; local API when opened as a file.
+    // Override with ?api=https://your-api-host for testing against another server.
+    const API_BASE =
+      new URLSearchParams(window.location.search).get("api") ||
+      (window.location.protocol.startsWith("http") ? window.location.origin : "http://127.0.0.1:8000");
+    const API_URL = `${API_BASE.replace(/\/$/, "")}/wp-chat`;
 
     const messagesDiv = document.getElementById("chat-messages");
     const input = document.getElementById("chat-input");
@@ -270,40 +275,17 @@ How can I help you today?
       return `${(ms / 1000).toFixed(2)} s`;
     }
 
-    function formatBoolean(value) {
-      return value ? "Yes" : "No";
-    }
-
-    function getTotalTokens(data) {
-      if (
-        data &&
-        data.token_usage &&
-        data.token_usage.final &&
-        data.token_usage.final.total_tokens !== null &&
-        data.token_usage.final.total_tokens !== undefined
-      ) {
-        return data.token_usage.final.total_tokens;
-      }
-
-      return "N/A";
-    }
-
     function buildMetaText(data, roundTripMs) {
-      const usedModel = data.used_model || "none";
-      const errorType = data.error_type || "none";
-      const tokens = getTotalTokens(data);
+      const backendMs =
+        data.latency_seconds === null || data.latency_seconds === undefined
+          ? null
+          : Math.round(data.latency_seconds * 1000);
 
       return (
-        `Used model: ${usedModel} | ` +
-        `Primary success: ${formatBoolean(data.primary_success)} | ` +
-        `Fallback triggered: ${formatBoolean(data.fallback_triggered)} | ` +
-        `Fallback success: ${formatBoolean(data.fallback_success)} | ` +
-        `Error type: ${errorType} | ` +
-        `Primary latency: ${formatLatency(data.primary_latency_ms)} | ` +
-        `Fallback latency: ${formatLatency(data.fallback_latency_ms)} | ` +
-        `Total backend latency: ${formatLatency(data.total_latency_ms)} | ` +
-        `Round-trip latency: ${formatLatency(roundTripMs)} | ` +
-        `Tokens: ${tokens}`
+        `Model: ${data.model_used || "none (scripted reply or error)"} | ` +
+        `Fallback used: ${data.fallback_used ? "Yes" : "No"} | ` +
+        `Backend latency: ${formatLatency(backendMs)} | ` +
+        `Round-trip latency: ${formatLatency(roundTripMs)}`
       );
     }
 
@@ -338,11 +320,7 @@ How can I help you today?
 
         const data = await response.json();
 
-        let answer = data.answer || "Sorry, I could not generate a response.";
-
-        if (data.needs_human) {
-          answer += "\n\nA Parisi team member should confirm the current details for this request.";
-        }
+        const answer = data.answer || "Sorry, I could not generate a response.";
 
         thinkingNode.textContent = cleanTerminology(answer);
         addMeta(buildMetaText(data, roundTripMs));
