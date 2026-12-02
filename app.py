@@ -269,6 +269,13 @@ REFUND_CANCELLATION_KEYWORDS = (
     "cancellation",
 )
 
+REFUND_CANCELLATION_REPLY = (
+    "Refund or cancellation questions should be confirmed directly with the Parisi team because current details may depend "
+    "on your course option, registration details, and specific situation.\n\n"
+    "The best next step is to contact the Parisi team with your registration details so they can confirm the current details "
+    "and help with your request."
+)
+
 # Routes that answer with a canned sales reply and are not flagged for a human.
 SALES_REPLY_REASONS = {
     "registration_cta",
@@ -676,7 +683,7 @@ def detect_escalation(message: str) -> Optional[str]:
     # A refund or cancellation request must reach the Parisi team rather than
     # a canned sales reply, e.g. "I'm a gym owner. Can I get a refund?".
     if reason in SALES_REPLY_REASONS and mentions(message.lower(), *REFUND_CANCELLATION_KEYWORDS):
-        return "human_escalation"
+        return "refund_cancellation"
     return reason
 
 
@@ -759,6 +766,9 @@ def match_escalation_rule(message: str) -> Optional[str]:
 
 def build_escalation_response(message: str, reason: str) -> str:
     lower_msg = message.lower()
+
+    if reason == "refund_cancellation":
+        return REFUND_CANCELLATION_REPLY
 
     if reason == "contact_call":
         return (
@@ -869,12 +879,7 @@ def build_escalation_response(message: str, reason: str) -> str:
         )
 
     if mentions(lower_msg, *REFUND_CANCELLATION_KEYWORDS):
-        return (
-            "Refund or cancellation questions should be confirmed directly with the Parisi team because current details may depend "
-            "on your course option, registration details, and specific situation.\n\n"
-            "The best next step is to contact the Parisi team with your registration details so they can confirm the current details "
-            "and help with your request."
-        )
+        return REFUND_CANCELLATION_REPLY
 
     if (
         mentions(lower_msg, "price", "pricing", "cost", "payment plan", "invoice", "include certification materials", "includes certification materials")
@@ -1241,7 +1246,7 @@ def process_chat_message(message: str, route: str, history: Optional[list[Histor
                 "final": None,
             },
             needs_human=needs_human,
-            reason=escalation_reason,
+            reason="human_escalation" if escalation_reason == "refund_cancellation" else escalation_reason,
         )
 
         add_wordpress_fields(result)

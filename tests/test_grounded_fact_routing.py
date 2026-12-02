@@ -42,6 +42,7 @@ class GroundedFactRoutingTests(unittest.TestCase):
     def test_refund_requests_override_sales_replies(self, _log, model):
         for question in (
             "I’m a gym owner. Can I get a refund?",
+            "I’m a gym owner. Can I get a refund for my gym?",
             "I want to train my staff but need to cancel my registration.",
             "Where do I sign up for a refund?",
             "Why should I choose Parisi if I already asked for a refund?",
