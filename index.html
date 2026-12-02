@@ -233,6 +233,7 @@ How can I help you today?
     const input = document.getElementById("chat-input");
     const sendBtn = document.getElementById("send-btn");
     const suggestionBtns = document.querySelectorAll(".suggestion");
+    const history = [];
 
     function cleanTerminology(text) {
       if (!text) return "";
@@ -290,6 +291,7 @@ How can I help you today?
     }
 
     async function sendMessage(messageText) {
+      if (sendBtn.disabled) return;
       const message = messageText || input.value.trim();
       if (!message) return;
 
@@ -308,7 +310,8 @@ How can I help you today?
             "Content-Type": "application/json"
           },
           body: JSON.stringify({
-            message: message
+            message: message,
+            history: history.slice(-6)
           })
         });
 
@@ -321,6 +324,12 @@ How can I help you today?
         const data = await response.json();
 
         const answer = data.answer || "Sorry, I could not generate a response.";
+
+        history.push(
+          { role: "user", content: message.slice(0, 3000) },
+          { role: "assistant", content: answer.slice(0, 3000) }
+        );
+        if (history.length > 6) history.splice(0, history.length - 6);
 
         thinkingNode.textContent = cleanTerminology(answer);
         addMeta(buildMetaText(data, roundTripMs));

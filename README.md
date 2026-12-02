@@ -28,6 +28,19 @@ The backend is designed so Kurt or the team can later connect a WordPress chat p
 
 - `POST /wp-chat`
 - Simplified response for WordPress chat plugins
+- Accepts an optional `history` array of up to six previous user/assistant messages,
+  each with `role` and `content` (maximum 3,000 characters). Send the current
+  question separately in `message`; omit `history` for the existing behavior.
+  For example:
+
+  ```json
+  {"message":"How much does it cost?","history":[{"role":"user","content":"What is AOS Live?"},{"role":"assistant","content":"AOS Live is a live advanced certification experience."}]}
+  ```
+
+  History is supplied by the client, not retrieved using `visitorId`. The local
+  demo sends the last three completed turns; the Forerunner widget must also be
+  configured or changed to send history before its conversations benefit. The
+  existing scripted escalation rules evaluate the current message only.
 - Returns only the key fields a plugin needs:
   - `answer`
   - `model_used`
