@@ -88,12 +88,28 @@ before and after; only the four false positives above changed.
 | `PRIMARY_MAX_OUTPUT_TOKENS` / `FALLBACK_MAX_OUTPUT_TOKENS` | `600` / `1500` | |
 | `timeout_seconds` (settings) | `20` | Existing saved settings may override this default |
 
+## 8. Conversation history
+
+| Change | Why | Commit |
+|---|---|---|
+| `/wp-chat` accepts optional `history` with up to six previous `user` or `assistant` messages, each limited to 3,000 characters | Gives the model context for follow-up questions while preserving single-message requests and the 32 KiB body limit | Working tree |
+| The primary and fallback model calls receive the supplied history; previous answers are identified as untrusted context, not verified facts | Keeps context available if the primary model fails | Working tree |
+| The local `index.html` demo sends the last three completed turns | Allows the history contract to be exercised locally | Working tree |
+
+The current Forerunner widget calls the staging `/wp-chat` endpoint directly
+with `message` and `visitorId`, but no history. The API does not use `visitorId`
+to retrieve conversations, so the widget remains stateless until it sends
+history. Forerunner lists history mapping as a Pro feature; confirm its payload
+and configuration, or another WordPress integration, before enabling it.
+Scripted escalation rules still evaluate the current message only. The changes
+have not yet been deployed or verified with a live model conversation.
+
 ---
 
 ## How to verify
 
 ```bash
-.venv/bin/python -m unittest discover -s tests   # 31 tests
+.venv/bin/python -m unittest discover -s tests   # 33 tests
 ```
 
 Tests no longer make real OpenAI calls, though `app.py` still needs
