@@ -1,7 +1,7 @@
 # Pre-deployment hardening: running change log
 
 Branches: `bounded-usage` (merged in #10, §1–7), `remember-conversation`
-(merged in #12, §8), and `fix/knowledge-validation-and-chat-503` (§9).
+(merged in #12, §8), and `fix/knowledge-validation-and-chat-503` (merged in #13, §9).
 Updated as work lands; one entry per change, newest
 commits at the bottom of each section.
 
@@ -12,6 +12,8 @@ commits at the bottom of each section.
 | `9c4f9c2` | Raise model timeout to 20s and SDK retries to one |
 | `ca7a07b` | Accept optional conversation history on `/wp-chat` |
 | `85ea341` | Harden chat history against guardrail bypass and cost growth |
+| `cc5fc2a` | Validate the course brief and return HTTP 503 for WordPress chat outages |
+| `a4059c4` | Validate the brief at import and set `fallback_used` only when the fallback answers |
 
 ---
 
@@ -120,17 +122,25 @@ model conversation.
 
 | Condition | API behavior |
 |---|---|
-| The approved brief is missing, unreadable, invalid UTF-8, or blank at startup | Startup fails with an error identifying `KNOWLEDGE_FILE`. |
-| The brief becomes unusable while the API is running | `/health` and WordPress questions that need the brief return 503. Restoring the brief restores service without a restart. |
+| The approved brief is missing, unreadable, invalid UTF-8, or blank at startup | The app validates `KNOWLEDGE_FILE` at import and again at FastAPI lifespan startup. An invalid brief stops startup even when lifespan events are disabled. |
+| The brief becomes unusable while the API is running | `/health` and WordPress questions that need the brief return 503. Chat logs record `KnowledgeFileError` and neither model is called. Restoring the brief restores service without a restart. |
 | All enabled model calls fail | `/wp-chat` and `/wp-chat-compatible` return 503 with the usual JSON fields and a Parisi contact message. Provider errors are recorded in the logs. |
 | The fallback answers, or a scripted reply handles the question | The WordPress endpoints return 200. |
+
+For questions that need the brief, the API builds the prompt once and reuses it
+if it calls the fallback. In WordPress responses, `fallback_used` is true only
+when the fallback supplied the answer. It is false even if both models failed.
+Both routes document their 503 response in OpenAPI. The contact message appears
+in `answer` and, on `/wp-chat-compatible`, also in `message`, `text`, and `response`.
 
 The widget calls the API directly. A local check with Forerunner 2.9.1's
 response parser confirmed that both `auto` and `answer` select the contact
 message from the API's 503 body. The local demo also renders a contact link.
+With the WordPress webhook proxy enabled, the proxy replaces the 503 body and
+the site must supply its own contact link. [Forerunner outage handling](wordpress_plugin_compatibility.md#forerunner-outage-handling)
 After deployment to the new production server, use the test WordPress page
 to send “What is AOS Online?” and confirm a 200 with a course answer.
-Monitor 503s on the chat routes for model outages. `/health` checks the brief
+Monitor chat 503s for brief failures and model outages. `/health` checks the brief
 without calling a model.
 
 ---
@@ -142,7 +152,7 @@ without calling a model.
 ```
 
 Tests no longer make real OpenAI calls, though `app.py` still needs
-`OPENAI_API_KEY` set to import. Live checks done during development (local
+`OPENAI_API_KEY` set and a readable, nonblank UTF-8 course brief to import. Live checks done during development (local
 server, real API):
 - `/wp-chat` answers with `gpt-4o-mini`; `gpt-5.4-nano` answers through the same code path
 - `/chat` returns 401 without the admin token and 200 with it
