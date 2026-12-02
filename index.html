@@ -194,6 +194,8 @@
       </div>
     </div>
 
+    <label for="chat-token">Development token for <span id="api-host"></span></label>
+    <input id="chat-token" type="password" autocomplete="off" required />
     <div id="chat-messages">
       <div class="message bot">
 Hi! I’m the AOS Assistant 👋
@@ -229,6 +231,8 @@ How can I help you today?
       (window.location.protocol.startsWith("http") ? window.location.origin : "http://127.0.0.1:8000");
     const API_URL = `${API_BASE.replace(/\/$/, "")}/wp-chat`;
 
+    document.getElementById("api-host").textContent = new URL(API_URL, location.href).host;
+    const tokenInput = document.getElementById("chat-token");
     const messagesDiv = document.getElementById("chat-messages");
     const input = document.getElementById("chat-input");
     const sendBtn = document.getElementById("send-btn");
@@ -294,6 +298,7 @@ How can I help you today?
       if (sendBtn.disabled) return;
       const message = messageText || input.value.trim();
       if (!message) return;
+      if (!tokenInput.reportValidity()) return;
 
       addMessage(message, "user");
 
@@ -306,8 +311,10 @@ How can I help you today?
       try {
         const response = await fetch(API_URL, {
           method: "POST",
+          redirect: "error",
           headers: {
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            "X-Chat-Token": tokenInput.value.trim()
           },
           body: JSON.stringify({
             message: message,

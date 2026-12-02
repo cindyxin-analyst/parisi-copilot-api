@@ -4,8 +4,7 @@ Usage:
     python3 scripts/run_regression_tests.py [--base-url URL]
 
 Set ADMIN_TOKEN (and CHAT_API_TOKEN, if the server uses one) in the environment
-when the server has them configured. The admin token is required for /chat
-and lets the run bypass the per-IP chat rate limit.
+when the server has them configured. The admin token is required for /chat.
 
 Reads tests/copilot_regression_questions.csv, POSTs each question to the
 API, applies the same pass/fail rules as the PowerShell script, and writes

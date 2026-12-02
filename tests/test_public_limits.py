@@ -13,15 +13,15 @@ import app
 import storage
 
 
-def run_middleware(paths_and_bodies, ip="1.2.3.4", headers=()):
-    """Send requests through ChatLimitsMiddleware; return the response status codes."""
+def run_middleware(paths_and_bodies):
+    """Send requests through ChatBodyLimitMiddleware; return the response status codes."""
 
     async def run():
         async def endpoint(scope, receive, send):
             await receive()
             await app.Response(status_code=200)(scope, receive, send)
 
-        middleware = app.ChatLimitsMiddleware(endpoint)
+        middleware = app.ChatBodyLimitMiddleware(endpoint)
         statuses = []
         for path, chunks in paths_and_bodies:
             events = [
@@ -40,11 +40,9 @@ def run_middleware(paths_and_bodies, ip="1.2.3.4", headers=()):
                 "type": "http",
                 "method": "POST",
                 "path": path,
-                "client": (ip, 123),
-                "headers": [(k.lower().encode(), v.encode()) for k, v in headers],
             }
             await middleware(scope, receive, send)
-            statuses.append((sent[0]["status"], dict(sent[0]["headers"])))
+            statuses.append(sent[0]["status"])
         return statuses
 
     return asyncio.run(run())
@@ -71,63 +69,14 @@ class PublicLimitsTests(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     app.CompatibleChatRequest(**{field: "x" * 1501})
 
-    @patch.object(app, "CHAT_RATE_LIMIT_PER_MINUTE", 15)
-    def test_shared_rate_and_streamed_body_limit(self):
-        paths = sorted(app.CHAT_PATHS)
-        results = run_middleware([(paths[i % 3], [b"{}"]) for i in range(16)])
-        self.assertEqual([status for status, _ in results[:15]], [200] * 15)
-        status, headers = results[15]
-        self.assertEqual(status, 429)
-        self.assertIn(b"retry-after", headers)
-        results = run_middleware([("/chat", [b"a" * 20000, b"b" * 13000])], ip="2.3.4.5")
-        self.assertEqual(results[0][0], 413)
-
-    @patch.object(app, "CHAT_RATE_LIMIT_PER_MINUTE", 2)
-    @patch.object(app, "TRUST_PROXY_HEADERS", True)
-    @patch.object(app, "TRUSTED_PROXY_HOPS", 1)
-    def test_proxy_ip_uses_rightmost_forwarded_hop(self):
-        # Behind a proxy every request arrives from the proxy's IP; the visitor
-        # is the hop the proxy appended (rightmost). A spoofed leftmost entry
-        # must not give the visitor a fresh bucket.
-        results = run_middleware(
-            [("/wp-chat", [b"{}"])] * 3, ip="10.0.0.1",
-            headers=[("X-Forwarded-For", "spoof, 9.9.9.9")],
-        )
-        self.assertEqual([s for s, _ in results], [200, 200, 429])
-
-        scope = {"client": ("10.0.0.1", 1), "headers": [(b"x-forwarded-for", b"1.1.1.1, 8.8.8.8")]}
-        self.assertEqual(app.get_client_ip(scope), "8.8.8.8")
-        with patch.object(app, "TRUSTED_PROXY_HOPS", 2):
-            self.assertEqual(app.get_client_ip(scope), "1.1.1.1")
-        with patch.object(app, "TRUST_PROXY_HEADERS", False):
-            self.assertEqual(app.get_client_ip(scope), "10.0.0.1")
-
-    @patch.object(app, "CHAT_RATE_LIMIT_PER_MINUTE", 1)
-    @patch.object(app, "ADMIN_TOKEN", "secret-admin")
-    def test_admin_token_bypasses_rate_limit_but_not_body_limit(self):
-        results = run_middleware([("/wp-chat", [b"{}"])] * 3, headers=[("X-Admin-Token", "secret-admin")])
-        self.assertEqual([s for s, _ in results], [200, 200, 200])
-        results = run_middleware([("/wp-chat", [b"{}"])] * 2, headers=[("X-Admin-Token", "wrong")])
-        self.assertEqual([s for s, _ in results], [200, 429])
-        results = run_middleware([("/wp-chat", [b"a" * 40000])], headers=[("X-Admin-Token", "secret-admin")])
-        self.assertEqual(results[0][0], 413)
-
-    @patch.object(app, "CHAT_RATE_LIMIT_PER_MINUTE", 1)
-    @patch.object(app, "CHAT_TOKEN_RATE_LIMIT_PER_MINUTE", 3)
-    @patch.object(app, "CHAT_API_TOKEN", "wp-proxy-token")
-    def test_trusted_chat_token_gets_its_own_higher_limit(self):
-        # Forerunner's server-side proxy sends every visitor from one IP.
-        results = run_middleware([("/wp-chat", [b"{}"])] * 4, ip="203.0.113.5",
-                                 headers=[("X-Chat-Token", "wp-proxy-token")])
-        self.assertEqual([s for s, _ in results], [200, 200, 200, 429])
-        results = run_middleware([("/wp-chat", [b"{}"])] * 2, ip="203.0.113.5",
-                                 headers=[("X-Chat-Token", "guess")])
-        self.assertEqual([s for s, _ in results], [200, 429])
-
-    @patch.object(app, "CHAT_RATE_LIMIT_PER_MINUTE", 0)
-    def test_rate_limit_can_be_disabled(self):
-        results = run_middleware([("/wp-chat", [b"{}"])] * 30)
-        self.assertTrue(all(status == 200 for status, _ in results))
+    def test_streamed_body_limit(self):
+        for path in app.CHAT_PATHS:
+            with self.subTest(path=path):
+                results = run_middleware([
+                    (path, [b"a" * 16384, b"b" * 16384]),
+                    (path, [b"a" * 16384, b"b" * 16385]),
+                ])
+                self.assertEqual(results, [200, 413])
 
     def test_openai_client_does_not_retry(self):
         self.assertEqual(app.client.max_retries, 1)
@@ -203,7 +152,6 @@ class ChatRouteAccessTests(unittest.TestCase):
         self.client = TestClient(app.app)
 
     @patch.object(app, "ADMIN_TOKEN", "secret-admin")
-    @patch.object(app, "CHAT_RATE_LIMIT_PER_MINUTE", 0)
     @patch.object(app, "CHAT_API_TOKEN", "")
     def test_full_chat_route_requires_admin_token(self):
         response = self.client.post("/chat", json={"message": ""})
@@ -215,14 +163,30 @@ class ChatRouteAccessTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("/chat", self.client.get("/openapi.json").json()["paths"])
 
-    @patch.object(app, "ADMIN_TOKEN", "secret-admin")
-    @patch.object(app, "CHAT_RATE_LIMIT_PER_MINUTE", 0)
-    @patch.object(app, "CHAT_API_TOKEN", "")
-    def test_wordpress_route_does_not_need_admin_token(self):
-        with patch.object(app, "persist_chat_log"):
-            response = self.client.post("/wp-chat", json={"message": ""})
-        self.assertEqual(response.status_code, 200)
-        self.assertNotIn("error_message", response.json())
+    def test_wordpress_chat_authentication(self):
+        cases = [
+            # Configured token, supplied token, expected status
+            ("", None, 503),
+            ("", "arbitrary", 503),
+            ("secret", None, 401),
+            ("secret", "wrong", 401),
+            ("secret", "secret", 200),
+        ]
+        for path in ("/wp-chat", "/wp-chat-compatible"):
+            for token, supplied, status in cases:
+                with (
+                    self.subTest(path=path, token=token, supplied=supplied),
+                    patch.object(app, "CHAT_API_TOKEN", token),
+                    patch.object(app, "process_chat_message", return_value=sample_result()) as process,
+                ):
+                    headers = {"X-Chat-Token": supplied} if supplied else {}
+                    response = self.client.post(path, json={"message": "What is AOS Online?"}, headers=headers)
+                    self.assertEqual(response.status_code, status)
+                    if status == 200:
+                        process.assert_called_once()
+                        self.assertNotIn("error_message", response.json())
+                    else:
+                        process.assert_not_called()
 
     def test_cors_does_not_allow_credentials(self):
         response = self.client.options(
