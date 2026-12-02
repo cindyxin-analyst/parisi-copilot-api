@@ -78,9 +78,8 @@ TRUSTED_PROXY_HOPS = max(1, int(os.getenv("TRUSTED_PROXY_HOPS", "1")))
 if not OPENAI_API_KEY:
     raise RuntimeError("Missing OPENAI_API_KEY in .env")
 
-# No SDK retries: the fallback model is the retry, and SDK retries would
-# multiply the configured timeout before the fallback ever starts.
-client = OpenAI(api_key=OPENAI_API_KEY, max_retries=0)
+# Allow one SDK retry before trying the fallback model.
+client = OpenAI(api_key=OPENAI_API_KEY, max_retries=1)
 
 ensure_settings_file()
 initialize_database()

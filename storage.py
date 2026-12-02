@@ -16,7 +16,7 @@ DEFAULT_SETTINGS = {
     "primary_model": "gpt-4o-mini",
     "fallback_model": "gpt-5.4-nano",
     "fallback_model_callable_id": "gpt-5.4-nano",
-    "timeout_seconds": 12,
+    "timeout_seconds": 20,
     "fallback_enabled": True,
 }
 

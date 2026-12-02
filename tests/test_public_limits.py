@@ -130,7 +130,7 @@ class PublicLimitsTests(unittest.TestCase):
         self.assertTrue(all(status == 200 for status, _ in results))
 
     def test_openai_client_does_not_retry(self):
-        self.assertEqual(app.client.max_retries, 0)
+        self.assertEqual(app.client.max_retries, 1)
 
 
 class OutputLimitTests(unittest.TestCase):

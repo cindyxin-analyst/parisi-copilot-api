@@ -1,0 +1,114 @@
+# Pre-deployment hardening: running change log
+
+Branch: `bounded-usage`. Updated as work lands; one entry per change, newest
+commits at the bottom of each section.
+
+| Commit | Summary |
+|---|---|
+| `5ca8bf2` | Bound public chat usage and disable content logging by default |
+| `59530ea` | Harden public chat API and clean up before deployment |
+
+---
+
+## 1. Usage limits
+
+| Change | Why | Where | Commit |
+|---|---|---|---|
+| Messages limited to 1,500 characters, request bodies to 32 KiB | Stops oversized prompts that cost tokens and slow answers | `ChatRequest`, `CompatibleChatRequest`, `ChatLimitsMiddleware` in `app.py` | `5ca8bf2` |
+| Per-IP rate limit on chat routes (15/min, HTTP 429 + `Retry-After`) | Basic abuse protection | `ChatLimitsMiddleware` | `5ca8bf2` |
+| Client IP read from the rightmost `X-Forwarded-For` hop when `TRUST_PROXY_HEADERS=true` | Behind Render's proxy every visitor otherwise shared one IP, so the limit would have been site-wide; the rightmost hop can't be spoofed | `get_client_ip` | `59530ea` |
+| Limit configurable (`CHAT_RATE_LIMIT_PER_MINUTE`, `0` disables); valid admin token bypasses it | Regression suite (107 questions) would otherwise hit 429 | `ChatLimitsMiddleware` | `59530ea` |
+| Valid `X-Chat-Token` requests share one bucket of 300/min (`CHAT_TOKEN_RATE_LIMIT_PER_MINUTE`) | Forerunner's server-side proxy sends all visitors from one IP | `ChatLimitsMiddleware` | `59530ea` |
+| Output capped: 600 tokens (primary), 1,500 (fallback); capped answers trimmed to last full sentence; empty answer counts as a model failure and triggers the fallback | A long answer could outlast the timeout on both models | `call_openai_model` | `59530ea` |
+
+> **Planned:** the in-app rate limiting (per-IP and token buckets, proxy-IP
+> handling, admin bypass) will be removed in the Chat API token task. Forerunner
+> rate-limits each visitor itself, and a required token blocks direct callers.
+> The body and message limits stay.
+
+## 2. Model calls
+
+| Change | Why | Commit |
+|---|---|---|
+| Timeout restored to 20s (`config/settings.json`, `storage.py` defaults, env templates) | Allow more time for model responses | Working tree |
+| OpenAI SDK retries set to one (`max_retries=1`) | Retry transient failures once before the fallback | Working tree |
+| Fallback standardized on `gpt-5.4-nano` (README previously said `gpt-5-nano`) | Both IDs exist on OpenAI; the admin form already enforced `gpt-5.4-nano` | `59530ea` |
+
+Primary model is unchanged: `gpt-4o-mini`.
+
+With a 20-second timeout and one SDK retry per model, a request can exceed
+Forerunner's 30-second widget timeout, especially if the fallback is needed.
+Existing saved admin settings can override the 20-second default.
+
+## 3. API surface and security
+
+| Change | Why | Commit |
+|---|---|---|
+| `/chat` requires `X-Admin-Token` and is hidden from `/openapi.json` | It returned raw OpenAI error text, model IDs and token usage to the public. `/wp-chat` is the production route | `59530ea` |
+| CORS `allow_credentials` set to `False` | Auth uses headers, not cookies | `59530ea` |
+| Admin and chat tokens compared in constant time | Prevents timing-based guessing | `59530ea` |
+
+## 4. Escalation routing (guardrails)
+
+| Change | Why | Commit |
+|---|---|---|
+| Keywords matched as whole words (plus plural `-s`/`-es` and listed inflections such as *cancelled*, *renewal*) | Substring matching misrouted normal questions: "update" matched "date", "promotion" matched "promo", "exercise science" was refused as a drill request, "cheat sheet" as exam cheating | `59530ea` |
+
+Verified: routing and answer text for all 107 regression questions are identical
+before and after; only the four false positives above changed.
+
+## 5. Logging and privacy
+
+| Change | Why | Commit |
+|---|---|---|
+| Visitor questions and answers no longer logged by default (`LOG_MESSAGE_CONTENT=true` to opt in) | Privacy; existing logs are not removed | `5ca8bf2` |
+| `error_message` kept in logs even when content logging is off | It is OpenAI's error text, not visitor content, and the only clue to why a model failed | `59530ea` |
+| A logging failure no longer fails the chat request | The answer is already generated and paid for | `59530ea` |
+| Real environment variables now take precedence over `.env` | `override=True` let a stale `.env` silently beat values set on Render or in the shell | `59530ea` |
+
+## 6. Dependencies and cleanup
+
+| Change | Commit |
+|---|---|
+| Direct dependencies pinned in `requirements.txt` (not a full freeze, which would pin `uvloop` and break Windows installs) | `59530ea` |
+| Removed unused `prompts.py`, `providers/`, `upload_knowledge.py` | `59530ea` |
+| Admin dashboard rendering deduplicated into `renderTelemetryAndLogs()` | `59530ea` |
+| `index.html` (local test page) now calls `/wp-chat`; API URL derived from where the page is served, overridable with `?api=` | `59530ea` |
+| Both regression scripts (Python and PowerShell) send `X-Admin-Token` / `X-Chat-Token` from the environment | `59530ea` |
+| Unused env vars (`MODEL_TEMPERATURE`, `MODEL_MAX_OUTPUT_TOKENS`) replaced with the real output-cap settings | `59530ea` |
+
+## 7. New and changed configuration
+
+| Variable | Default | Notes |
+|---|---|---|
+| `LOG_MESSAGE_CONTENT` | `false` | Opt in to logging visitor content |
+| `CHAT_RATE_LIMIT_PER_MINUTE` | `15` | To be removed (see §1) |
+| `CHAT_TOKEN_RATE_LIMIT_PER_MINUTE` | `300` | To be removed (see §1) |
+| `TRUST_PROXY_HEADERS` / `TRUSTED_PROXY_HOPS` | `false` / `1` | To be removed (see §1) |
+| `PRIMARY_MAX_OUTPUT_TOKENS` / `FALLBACK_MAX_OUTPUT_TOKENS` | `600` / `1500` | |
+| `timeout_seconds` (settings) | `20` | Existing saved settings may override this default |
+
+---
+
+## How to verify
+
+```bash
+.venv/bin/python -m unittest discover -s tests   # 31 tests
+```
+
+Tests no longer make real OpenAI calls, though `app.py` still needs
+`OPENAI_API_KEY` set to import. Live checks done during development (local
+server, real API):
+- `/wp-chat` answers with `gpt-4o-mini`; `gpt-5.4-nano` answers through the same code path
+- `/chat` returns 401 without the admin token and 200 with it
+- A deliberately long question stays under the output cap (about 5.6s)
+
+After deploying, run the live regression suite:
+`ADMIN_TOKEN=... CHAT_API_TOKEN=... python scripts/run_regression_tests.py --base-url <url>`
+
+## Open follow-ups (tracked as GitHub issues)
+
+- **Chat API token:** require `CHAT_API_TOKEN` (fail closed), configure Forerunner
+  API-key auth with `X-Chat-Token`, remove the in-app rate limiting
+- **Admin token:** fail closed when `ADMIN_TOKEN` is unset
+- **Postgres:** move logs and settings off Render's ephemeral disk
