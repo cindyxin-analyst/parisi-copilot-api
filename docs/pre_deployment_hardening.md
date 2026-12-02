@@ -94,22 +94,29 @@ before and after; only the four false positives above changed.
 |---|---|---|
 | `/wp-chat` accepts optional `history` with up to six previous `user` or `assistant` messages, each limited to 3,000 characters | Gives the model context for follow-up questions while preserving single-message requests and the 32 KiB body limit | Working tree |
 | The primary and fallback model calls receive the supplied history; previous answers are identified as untrusted context, not verified facts | Keeps context available if the primary model fails | Working tree |
-| The local `index.html` demo sends the last three completed turns | Allows the history contract to be exercised locally | Working tree |
+| The local `index.html` demo sends the last three turns the model answered, skipping error text and scripted replies | Allows the history contract to be exercised locally | Working tree |
+| History is dropped when any item matches the exam-answer, prompt-injection or protected-material guardrails | A blocked request cannot reach the model by being placed in an earlier turn | Working tree |
+| Each item is trimmed to 1,500 characters and only the newest items within 4,500 characters in total are kept | Keeps per-request token cost bounded, on both the primary and fallback calls | Working tree |
+| The prompt says assistant turns may have been altered and that facts come only from the course information | Lowers the risk of the model repeating a forged "earlier answer" | Working tree |
+| `/wp-chat-compatible` and the admin `/chat` route accept and pass `history` | Avoids silently dropping it, and lets admins replay a conversation | Working tree |
+| Chat logs record `history_count`, plus `history_sha256` only when `LOG_MESSAGE_CONTENT` is on (JSONL and SQLite); JSONL also records how many items were sent and why history was dropped | Answers shaped by history can be traced without storing its text | Working tree |
 
 The current Forerunner widget calls the staging `/wp-chat` endpoint directly
 with `message` and `visitorId`, but no history. The API does not use `visitorId`
 to retrieve conversations, so the widget remains stateless until it sends
 history. Forerunner lists history mapping as a Pro feature; confirm its payload
 and configuration, or another WordPress integration, before enabling it.
-Scripted escalation rules still evaluate the current message only. The changes
-have not yet been deployed or verified with a live model conversation.
+Forged assistant turns are mitigated by the prompt, not prevented: the API
+keeps no conversation state, so it cannot tell a real earlier answer from a
+made-up one. The changes have not yet been deployed or verified with a live
+model conversation.
 
 ---
 
 ## How to verify
 
 ```bash
-.venv/bin/python -m unittest discover -s tests   # 33 tests
+.venv/bin/python -m unittest discover -s tests   # 37 tests
 ```
 
 Tests no longer make real OpenAI calls, though `app.py` still needs

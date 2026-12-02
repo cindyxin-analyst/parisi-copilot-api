@@ -325,11 +325,15 @@ How can I help you today?
 
         const answer = data.answer || "Sorry, I could not generate a response.";
 
-        history.push(
-          { role: "user", content: message.slice(0, 3000) },
-          { role: "assistant", content: answer.slice(0, 3000) }
-        );
-        if (history.length > 6) history.splice(0, history.length - 6);
+        // Keep only turns the model answered: placeholders, error text and
+        // scripted guardrail replies are not useful context.
+        if (data.answer && data.model_used) {
+          history.push(
+            { role: "user", content: message.slice(0, 1500) },
+            { role: "assistant", content: data.answer.slice(0, 1500) }
+          );
+          if (history.length > 6) history.splice(0, history.length - 6);
+        }
 
         thinkingNode.textContent = cleanTerminology(answer);
         addMeta(buildMetaText(data, roundTripMs));
