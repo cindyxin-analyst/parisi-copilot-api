@@ -317,6 +317,16 @@ How can I help you today?
 
         const roundTripMs = Math.round(performance.now() - requestStart);
 
+        if (response.status === 503) {
+          thinkingNode.textContent = "The course advisor is temporarily unavailable. Please try again later or ";
+          const contact = document.createElement("a");
+          contact.href = "https://anatomyofspeed.com";
+          contact.textContent = "contact the Parisi team";
+          thinkingNode.append(contact, ".");
+          addMeta(`Request failed (503) | Round-trip latency: ${formatLatency(roundTripMs)}`);
+          return;
+        }
+
         if (!response.ok) {
           throw new Error(`API error: ${response.status}`);
         }

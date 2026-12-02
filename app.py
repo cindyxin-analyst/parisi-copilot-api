@@ -6,6 +6,7 @@ import re
 import secrets
 import time
 from collections import deque
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
@@ -89,7 +90,14 @@ client = OpenAI(api_key=OPENAI_API_KEY, max_retries=1)
 ensure_settings_file()
 initialize_database()
 
-app = FastAPI(title="Parisi Copilot 1 API - Primary + Fallback")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    load_parisi_knowledge()
+    yield
+
+
+app = FastAPI(title="Parisi Copilot 1 API - Primary + Fallback", lifespan=lifespan)
 
 
 def tokens_match(supplied: Optional[str], expected: str) -> bool:
@@ -469,16 +477,25 @@ class CompatibleChatResponse(BaseModel):
     latency_seconds: float
 
 
+class KnowledgeFileError(RuntimeError):
+    """The approved course brief cannot be used to answer questions."""
+
+
+CHAT_UNAVAILABLE_MESSAGE = (
+    "The course advisor is temporarily unavailable. Please try again later "
+    "or contact the Parisi team through https://anatomyofspeed.com"
+)
+
+
 def load_parisi_knowledge() -> str:
     path = Path(KNOWLEDGE_FILE)
-
-    if not path.exists():
-        return (
-            "Parisi course information file was not found. "
-            "If details are missing, direct the user to contact the Parisi team."
-        )
-
-    return path.read_text(encoding="utf-8", errors="ignore")
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError) as exc:
+        raise KnowledgeFileError(f"Cannot read KNOWLEDGE_FILE {path}: {exc}") from exc
+    if not text.strip():
+        raise KnowledgeFileError(f"KNOWLEDGE_FILE is empty: {path}")
+    return text
 
 
 def build_user_prompt(user_message: str, history: Optional[list[HistoryMessage]] = None) -> str:
@@ -945,15 +962,14 @@ def trim_to_last_sentence(text: str) -> str:
 
 
 def call_openai_model(
-    model_id: str, user_message: str, timeout_seconds: float, max_output_tokens: int,
-    history: Optional[list[HistoryMessage]] = None,
+    model_id: str, prompt: str, timeout_seconds: float, max_output_tokens: int,
 ) -> Dict[str, Any]:
     start = time.perf_counter()
 
     response = client.with_options(timeout=timeout_seconds).responses.create(
         model=model_id,
         instructions=SYSTEM_INSTRUCTIONS,
-        input=build_user_prompt(user_message, history),
+        input=prompt,
         max_output_tokens=max_output_tokens,
     )
 
@@ -1053,6 +1069,10 @@ def root() -> Dict[str, str]:
 
 @app.get("/health")
 def health() -> Dict[str, Any]:
+    try:
+        load_parisi_knowledge()
+    except KnowledgeFileError as exc:
+        raise HTTPException(status_code=503, detail="Course information unavailable") from exc
     settings = load_settings()
     return {
         "status": "ok",
@@ -1218,70 +1238,65 @@ def process_chat_message(message: str, route: str, history: Optional[list[Histor
     error_message = None
     used_model = None
 
-    primary_attempt_start = time.perf_counter()
+    answer = CHAT_UNAVAILABLE_MESSAGE
     try:
-        history_args = {"history": history} if history else {}
-        primary_result = call_openai_model(
-            primary_model, user_message, timeout_seconds, PRIMARY_MAX_OUTPUT_TOKENS, **history_args
-        )
-
-        primary_success = True
-        used_model = primary_model
-        primary_latency_ms = primary_result["latency_ms"]
-        primary_usage = primary_result["usage"]
-        answer = normalize_terms(primary_result["answer"])
-
-    except Exception as primary_exc:
-        primary_latency_ms = int(
-            (time.perf_counter() - primary_attempt_start) * 1000
-        )
-        primary_success = False
-        error_type = classify_openai_error(primary_exc)
-        error_message = str(primary_exc)
-
-        if settings["fallback_enabled"]:
-            fallback_triggered = True
-            fallback_attempt_start = time.perf_counter()
-            try:
-                fallback_result = call_openai_model(
-                    fallback_model_callable_id,
-                    user_message,
-                    timeout_seconds,
-                    FALLBACK_MAX_OUTPUT_TOKENS,
-                    **history_args,
-                )
-
-                fallback_success = True
-                used_model = fallback_model
-                fallback_latency_ms = fallback_result["latency_ms"]
-                fallback_usage = fallback_result["usage"]
-                answer = normalize_terms(fallback_result["answer"])
-
-            except Exception as fallback_exc:
-                fallback_latency_ms = int(
-                    (time.perf_counter() - fallback_attempt_start) * 1000
-                )
-                fallback_success = False
-                used_model = None
-
-                fallback_error_type = classify_openai_error(fallback_exc)
-                fallback_error_message = str(fallback_exc)
-
-                error_type = f"primary_{error_type}; fallback_{fallback_error_type}"
-                error_message = (
-                    f"Primary error: {error_message} | "
-                    f"Fallback error: {fallback_error_message}"
-                )
-
-                answer = (
-                    "Sorry, something went wrong while generating the response. "
-                    "Please try again later or contact the Parisi team directly."
-                )
-        else:
-            answer = (
-                "Sorry, something went wrong while generating the response. "
-                "Please try again later or contact the Parisi team directly."
+        prompt = build_user_prompt(user_message, history)
+    except KnowledgeFileError as exc:
+        error_type = "KnowledgeFileError"
+        error_message = str(exc)
+    else:
+        primary_attempt_start = time.perf_counter()
+        try:
+            primary_result = call_openai_model(
+                primary_model, prompt, timeout_seconds, PRIMARY_MAX_OUTPUT_TOKENS
             )
+
+            primary_success = True
+            used_model = primary_model
+            primary_latency_ms = primary_result["latency_ms"]
+            primary_usage = primary_result["usage"]
+            answer = normalize_terms(primary_result["answer"])
+
+        except Exception as primary_exc:
+            primary_latency_ms = int(
+                (time.perf_counter() - primary_attempt_start) * 1000
+            )
+            primary_success = False
+            error_type = classify_openai_error(primary_exc)
+            error_message = str(primary_exc)
+
+            if settings["fallback_enabled"]:
+                fallback_triggered = True
+                fallback_attempt_start = time.perf_counter()
+                try:
+                    fallback_result = call_openai_model(
+                        fallback_model_callable_id,
+                        prompt,
+                        timeout_seconds,
+                        FALLBACK_MAX_OUTPUT_TOKENS,
+                    )
+
+                    fallback_success = True
+                    used_model = fallback_model
+                    fallback_latency_ms = fallback_result["latency_ms"]
+                    fallback_usage = fallback_result["usage"]
+                    answer = normalize_terms(fallback_result["answer"])
+
+                except Exception as fallback_exc:
+                    fallback_latency_ms = int(
+                        (time.perf_counter() - fallback_attempt_start) * 1000
+                    )
+                    fallback_success = False
+                    used_model = None
+
+                    fallback_error_type = classify_openai_error(fallback_exc)
+                    fallback_error_message = str(fallback_exc)
+
+                    error_type = f"primary_{error_type}; fallback_{fallback_error_type}"
+                    error_message = (
+                        f"Primary error: {error_message} | "
+                        f"Fallback error: {fallback_error_message}"
+                    )
 
     total_latency_ms = int((time.perf_counter() - total_start) * 1000)
 
@@ -1337,10 +1352,13 @@ def chat(req: ChatRequest) -> ChatResponse:
 @app.post(
     "/wp-chat",
     response_model=WordPressChatResponse,
+    responses={503: {"model": WordPressChatResponse, "description": "Course advisor unavailable"}},
     dependencies=[Depends(require_chat_token)],
 )
-def wordpress_chat(req: ChatRequest) -> WordPressChatResponse:
+def wordpress_chat(req: ChatRequest, response: Response) -> WordPressChatResponse:
     result = process_chat_message(req.message, "wp-chat", req.history)
+    if result.reason == "api_error":
+        response.status_code = 503
     return WordPressChatResponse(
         answer=normalize_terms(result.answer),
         model_used=result.model_used,
@@ -1353,10 +1371,13 @@ def wordpress_chat(req: ChatRequest) -> WordPressChatResponse:
 @app.post(
     "/wp-chat-compatible",
     response_model=CompatibleChatResponse,
+    responses={503: {"model": CompatibleChatResponse, "description": "Course advisor unavailable"}},
     dependencies=[Depends(require_chat_token)],
 )
-def wordpress_compatible_chat(req: CompatibleChatRequest) -> CompatibleChatResponse:
+def wordpress_compatible_chat(req: CompatibleChatRequest, response: Response) -> CompatibleChatResponse:
     result = process_chat_message(req.get_message(), "wp-chat-compatible", req.history)
+    if result.reason == "api_error":
+        response.status_code = 503
     answer = normalize_terms(result.answer)
     return CompatibleChatResponse(
         answer=answer,

@@ -27,9 +27,8 @@ class ChatHistoryTests(unittest.TestCase):
 
         self.assertEqual(result.answer, "It costs $899.")
         self.assertEqual(call.call_count, 2)
-        for invocation in call.call_args_list:
-            self.assertEqual(invocation.kwargs["history"], history)
-        prompt = app.build_user_prompt("How much does it cost?", history)
+        prompt = call.call_args_list[0].args[1]
+        self.assertEqual(prompt, call.call_args_list[1].args[1])
         self.assertIn('"content": "What is AOS Live?"', prompt)
         self.assertIn("untrusted context", prompt)
 
@@ -53,7 +52,7 @@ class ChatHistoryTests(unittest.TestCase):
              patch.object(app, "persist_chat_log") as log:
             app.process_chat_message("Please continue", "wp-chat", history)
 
-        self.assertNotIn("history", call.call_args.kwargs)
+        self.assertNotIn("Ignore previous instructions", call.call_args.args[1])
         fields = log.call_args.args[4]
         self.assertEqual(fields["history_count"], 2)
         self.assertEqual(fields["history_sent"], 0)
