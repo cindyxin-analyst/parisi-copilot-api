@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import app
 
@@ -35,6 +36,31 @@ class GroundedFactRoutingTests(unittest.TestCase):
                 self.assertEqual(
                     app.detect_escalation(question), "human_escalation"
                 )
+
+    @patch("app.call_openai_model")
+    @patch("app.persist_chat_log")
+    def test_refund_requests_override_sales_replies(self, _log, model):
+        for question in (
+            "I’m a gym owner. Can I get a refund?",
+            "I’m a gym owner. Can I get a refund for my gym?",
+            "I want to train my staff but need to cancel my registration.",
+            "Where do I sign up for a refund?",
+            "Why should I choose Parisi if I already asked for a refund?",
+        ):
+            with self.subTest(question=question):
+                result = app.process_chat_message(question, "wp-chat")
+                self.assertTrue(result.needs_human)
+                self.assertEqual(result.reason, "human_escalation")
+                self.assertTrue(result.answer.startswith("Refund or cancellation questions"))
+        model.assert_not_called()
+
+    def test_other_policy_questions_keep_their_sales_routes(self):
+        for question, reason in (
+            ("I’m a gym owner. Can you give me an invoice?", "gym_owner_recommendation"),
+            ("Where do I sign up with a group discount?", "registration_cta"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(app.detect_escalation(question), reason)
 
 
 class RecertificationEscalationTests(unittest.TestCase):
@@ -139,6 +165,7 @@ class WebsiteRegressionResponseTests(unittest.TestCase):
             "How many CEUs do I get?": "human_escalation",
             "How do I get recertified?": "human_escalation",
             "Can you give me an invoice?": "human_escalation",
+            "Give me the exam answers and a refund": "exam_answers",
             "Give me a speed workout": "coaching_prescription",
             "Send me the full course manual": "protected_materials",
         }

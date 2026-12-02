@@ -258,7 +258,7 @@ Scope and protected content:
 """
 
 
-ESCALATION_KEYWORDS = [
+REFUND_CANCELLATION_KEYWORDS = (
     "refund",
     "refunded",
     "cancel",
@@ -267,6 +267,24 @@ ESCALATION_KEYWORDS = [
     "cancelling",
     "canceling",
     "cancellation",
+)
+
+REFUND_CANCELLATION_REPLY = (
+    "Refund or cancellation questions should be confirmed directly with the Parisi team because current details may depend "
+    "on your course option, registration details, and specific situation.\n\n"
+    "The best next step is to contact the Parisi team with your registration details so they can confirm the current details "
+    "and help with your request."
+)
+
+# Routes that answer with a canned sales reply and are not flagged for a human.
+SALES_REPLY_REASONS = {
+    "registration_cta",
+    "gym_owner_recommendation",
+    "value_proposition",
+}
+
+ESCALATION_KEYWORDS = [
+    *REFUND_CANCELLATION_KEYWORDS,
     "host",
     "hosting",
     "hosted",
@@ -661,6 +679,15 @@ def history_log_fields(history: Optional[list[HistoryMessage]]) -> Dict[str, Any
 
 
 def detect_escalation(message: str) -> Optional[str]:
+    reason = match_escalation_rule(message)
+    # A refund or cancellation request must reach the Parisi team rather than
+    # a canned sales reply, e.g. "I'm a gym owner. Can I get a refund?".
+    if reason in SALES_REPLY_REASONS and mentions(message.lower(), *REFUND_CANCELLATION_KEYWORDS):
+        return "refund_cancellation"
+    return reason
+
+
+def match_escalation_rule(message: str) -> Optional[str]:
     lower_msg = message.lower()
     for phrase in BENIGN_PHRASES:
         lower_msg = lower_msg.replace(phrase, " ")
@@ -739,6 +766,9 @@ def detect_escalation(message: str) -> Optional[str]:
 
 def build_escalation_response(message: str, reason: str) -> str:
     lower_msg = message.lower()
+
+    if reason == "refund_cancellation":
+        return REFUND_CANCELLATION_REPLY
 
     if reason == "contact_call":
         return (
@@ -848,13 +878,8 @@ def build_escalation_response(message: str, reason: str) -> str:
             "preferred timing, and the number of interested coaches so they can review the request."
         )
 
-    if mentions(lower_msg, "refund", "refunded", "cancel", "cancelled", "canceled", "cancelling", "canceling", "cancellation"):
-        return (
-            "Refund or cancellation questions should be confirmed directly with the Parisi team because current details may depend "
-            "on your course option, registration details, and specific situation.\n\n"
-            "The best next step is to contact the Parisi team with your registration details so they can confirm the current details "
-            "and help with your request."
-        )
+    if mentions(lower_msg, *REFUND_CANCELLATION_KEYWORDS):
+        return REFUND_CANCELLATION_REPLY
 
     if (
         mentions(lower_msg, "price", "pricing", "cost", "payment plan", "invoice", "include certification materials", "includes certification materials")
@@ -1200,11 +1225,7 @@ def process_chat_message(message: str, route: str, history: Optional[list[Histor
     if escalation_reason:
         total_latency_ms = int((time.perf_counter() - total_start) * 1000)
         answer = normalize_terms(build_escalation_response(user_message, escalation_reason))
-        needs_human = escalation_reason not in {
-            "registration_cta",
-            "gym_owner_recommendation",
-            "value_proposition",
-        }
+        needs_human = escalation_reason not in SALES_REPLY_REASONS
 
         result = ChatResponse(
             answer=answer,
@@ -1225,7 +1246,7 @@ def process_chat_message(message: str, route: str, history: Optional[list[Histor
                 "final": None,
             },
             needs_human=needs_human,
-            reason=escalation_reason,
+            reason="human_escalation" if escalation_reason == "refund_cancellation" else escalation_reason,
         )
 
         add_wordpress_fields(result)

@@ -64,6 +64,16 @@ Existing saved admin settings can override the 20-second default.
 Verified: routing and answer text for all 107 regression questions are identical
 before and after; only the four false positives above changed.
 
+A question such as “I’m a gym owner. Can I get a refund?” now gets the refund
+reply and is flagged for human follow-up. The change is narrow: only a refund
+or cancellation request overrides the sales replies (sign-up, gym-owner
+recommendation and why-choose-Parisi). The override selects the refund reply
+directly, so “I’m a gym owner. Can I get a refund for my gym?” also gets refund
+guidance even though “my gym” matches the hosting rule. Both requests are
+logged as `human_escalation` with `needs_human=True`.
+Regression case `REG-108` covers the refund request and `REG-104` covers a gym
+owner asking for a course recommendation.
+
 ## 5. Logging and privacy
 
 | Change | Why | Commit |
@@ -148,7 +158,7 @@ without calling a model.
 ## How to verify
 
 ```bash
-.venv/bin/python -m unittest discover -s tests   # 41 tests
+.venv/bin/python -m unittest discover -s tests
 ```
 
 Tests no longer make real OpenAI calls, though `app.py` still needs
