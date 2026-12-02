@@ -1,12 +1,16 @@
 # Pre-deployment hardening: running change log
 
-Branch: `bounded-usage`. Updated as work lands; one entry per change, newest
+Branches: `bounded-usage` (merged in #10, §1–7) and `remember-conversation`
+(§8). Updated as work lands; one entry per change, newest
 commits at the bottom of each section.
 
 | Commit | Summary |
 |---|---|
 | `5ca8bf2` | Bound public chat usage and disable content logging by default |
 | `59530ea` | Harden public chat API and clean up before deployment |
+| `9c4f9c2` | Raise model timeout to 20s and SDK retries to one |
+| `ca7a07b` | Accept optional conversation history on `/wp-chat` |
+| `85ea341` | Harden chat history against guardrail bypass and cost growth |
 
 ---
 
@@ -30,8 +34,8 @@ commits at the bottom of each section.
 
 | Change | Why | Commit |
 |---|---|---|
-| Timeout restored to 20s (`config/settings.json`, `storage.py` defaults, env templates) | Allow more time for model responses | Working tree |
-| OpenAI SDK retries set to one (`max_retries=1`) | Retry transient failures once before the fallback | Working tree |
+| Timeout restored to 20s (`config/settings.json`, `storage.py` defaults, env templates) | Allow more time for model responses | `9c4f9c2` |
+| OpenAI SDK retries set to one (`max_retries=1`) | Retry transient failures once before the fallback | `9c4f9c2` |
 | Fallback standardized on `gpt-5.4-nano` (README previously said `gpt-5-nano`) | Both IDs exist on OpenAI; the admin form already enforced `gpt-5.4-nano` | `59530ea` |
 
 Primary model is unchanged: `gpt-4o-mini`.
@@ -88,12 +92,35 @@ before and after; only the four false positives above changed.
 | `PRIMARY_MAX_OUTPUT_TOKENS` / `FALLBACK_MAX_OUTPUT_TOKENS` | `600` / `1500` | |
 | `timeout_seconds` (settings) | `20` | Existing saved settings may override this default |
 
+## 8. Conversation history
+
+| Change | Why | Commit |
+|---|---|---|
+| `/wp-chat` accepts optional `history` with up to six previous `user` or `assistant` messages, each limited to 3,000 characters | Gives the model context for follow-up questions while preserving single-message requests and the 32 KiB body limit | `ca7a07b` |
+| The primary and fallback model calls receive the supplied history; previous answers are identified as untrusted context, not verified facts | Keeps context available if the primary model fails | `ca7a07b` |
+| The local `index.html` demo sends the last three turns the model answered, skipping error text and scripted replies | Allows the history contract to be exercised locally | `ca7a07b`, `85ea341` |
+| History is dropped when any item matches the exam-answer, prompt-injection or protected-material guardrails | A blocked request cannot reach the model by being placed in an earlier turn | `85ea341` |
+| Each item is trimmed to 1,500 characters and only the newest items within 4,500 characters in total are kept | Keeps per-request token cost bounded, on both the primary and fallback calls | `85ea341` |
+| The prompt says assistant turns may have been altered and that facts come only from the course information | Lowers the risk of the model repeating a forged "earlier answer" | `85ea341` |
+| `/wp-chat-compatible` and the admin `/chat` route accept and pass `history` | Avoids silently dropping it, and lets admins replay a conversation | `85ea341` |
+| Chat logs record `history_count`, plus `history_sha256` only when `LOG_MESSAGE_CONTENT` is on (JSONL and SQLite); JSONL also records how many items were sent and why history was dropped | Answers shaped by history can be traced without storing its text | `85ea341` |
+
+The current Forerunner widget calls the staging `/wp-chat` endpoint directly
+with `message` and `visitorId`, but no history. The API does not use `visitorId`
+to retrieve conversations, so the widget remains stateless until it sends
+history. Forerunner lists history mapping as a Pro feature; confirm its payload
+and configuration, or another WordPress integration, before enabling it.
+Forged assistant turns are mitigated by the prompt, not prevented: the API
+keeps no conversation state, so it cannot tell a real earlier answer from a
+made-up one. The changes have not yet been deployed or verified with a live
+model conversation.
+
 ---
 
 ## How to verify
 
 ```bash
-.venv/bin/python -m unittest discover -s tests   # 31 tests
+.venv/bin/python -m unittest discover -s tests   # 37 tests
 ```
 
 Tests no longer make real OpenAI calls, though `app.py` still needs

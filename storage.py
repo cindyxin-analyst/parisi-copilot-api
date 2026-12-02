@@ -109,7 +109,9 @@ def initialize_database() -> None:
                     total_tokens INTEGER,
                     needs_human INTEGER NOT NULL DEFAULT 0,
                     reason TEXT,
-                    route TEXT
+                    route TEXT,
+                    history_count INTEGER NOT NULL DEFAULT 0,
+                    history_sha256 TEXT
                 )
                 """
             )
@@ -119,6 +121,12 @@ def initialize_database() -> None:
             }
             if "route" not in columns:
                 connection.execute("ALTER TABLE chat_logs ADD COLUMN route TEXT")
+            if "history_count" not in columns:
+                connection.execute(
+                    "ALTER TABLE chat_logs ADD COLUMN history_count INTEGER NOT NULL DEFAULT 0"
+                )
+            if "history_sha256" not in columns:
+                connection.execute("ALTER TABLE chat_logs ADD COLUMN history_sha256 TEXT")
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_chat_logs_timestamp ON chat_logs(timestamp)"
             )
@@ -147,6 +155,8 @@ def write_sqlite_log(record: Dict[str, Any]) -> None:
         "needs_human": int(record.get("needs_human", False)),
         "reason": record.get("reason"),
         "route": record.get("route"),
+        "history_count": record.get("history_count", 0),
+        "history_sha256": record.get("history_sha256"),
     }
     with closing(get_connection()) as connection:
         with connection:
@@ -157,13 +167,13 @@ def write_sqlite_log(record: Dict[str, Any]) -> None:
                     primary_success, fallback_triggered, fallback_success, error_type,
                     error_message, final_status, primary_latency_ms, fallback_latency_ms,
                     total_latency_ms, input_tokens, output_tokens, total_tokens,
-                    needs_human, reason, route
+                    needs_human, reason, route, history_count, history_sha256
                 ) VALUES (
                     :timestamp, :user_question, :primary_model, :fallback_model, :used_model,
                     :primary_success, :fallback_triggered, :fallback_success, :error_type,
                     :error_message, :final_status, :primary_latency_ms, :fallback_latency_ms,
                     :total_latency_ms, :input_tokens, :output_tokens, :total_tokens,
-                    :needs_human, :reason, :route
+                    :needs_human, :reason, :route, :history_count, :history_sha256
                 )
                 """,
                 values,
@@ -246,7 +256,8 @@ def get_error_logs(limit: int) -> list[Dict[str, Any]]:
             SELECT
                 timestamp, user_question, primary_model, fallback_model, used_model,
                 primary_success, fallback_triggered, fallback_success, error_type,
-                final_status, total_latency_ms, total_tokens, needs_human, reason
+                final_status, total_latency_ms, total_tokens, needs_human, reason,
+                history_count, history_sha256
             FROM chat_logs
             ORDER BY timestamp DESC, id DESC
             LIMIT ?
