@@ -1,7 +1,9 @@
+import logging
 import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -15,7 +17,13 @@ DEFAULT_SETTINGS = {
     "fallback_enabled": True,
 }
 
+# Seconds a request waits for a database connection before giving up.
+DATABASE_TIMEOUT_SECONDS = 5
+
+logger = logging.getLogger("uvicorn.error")
 _pool: ConnectionPool | None = None
+# Last settings read from the database, used if a later read fails.
+_last_settings: dict | None = None
 
 
 def initial_settings() -> dict:
@@ -33,12 +41,17 @@ def initial_settings() -> dict:
 
 @contextmanager
 def database_session():
-    global _pool
+    global _pool, _last_settings
     url = os.getenv("DATABASE_URL")
     if not url:
         raise RuntimeError("Set DATABASE_URL to the Parisi PostgreSQL database")
+    # check= tests each connection before handing it out, so connections dropped
+    # while idle (a database restart, a proxy timeout) are replaced, not used.
     pool = ConnectionPool(url, min_size=1, max_size=4, open=False,
-                          kwargs={"row_factory": dict_row, "options": "-c timezone=UTC"})
+                          check=ConnectionPool.check_connection,
+                          timeout=DATABASE_TIMEOUT_SECONDS,
+                          kwargs={"row_factory": dict_row, "options": "-c timezone=UTC",
+                                  "connect_timeout": DATABASE_TIMEOUT_SECONDS})
     try:
         pool.open(wait=True)
         with pool.connection() as conn:
@@ -92,6 +105,7 @@ def database_session():
         yield
     finally:
         _pool = None
+        _last_settings = None
         pool.close()
 
 
@@ -102,14 +116,36 @@ def connection():
 
 
 def load_settings() -> dict:
-    with connection() as conn:
-        return conn.execute("SELECT values_json FROM settings WHERE id = 1").fetchone()["values_json"]
+    """Return the saved settings, with defaults for any key the saved row lacks.
+
+    If the database cannot be read, return the last settings read from it (or the
+    startup settings) so visitor chat keeps working through a database outage.
+    """
+    global _last_settings
+    try:
+        with connection() as conn:
+            row = conn.execute("SELECT values_json FROM settings WHERE id = 1").fetchone()
+    except psycopg.Error as exc:
+        logger.warning("Could not read settings from the database; using the last known settings: %s", exc)
+        return dict(_last_settings or initial_settings())
+    _last_settings = {**DEFAULT_SETTINGS, **row["values_json"]}
+    return dict(_last_settings)
 
 
 def save_settings(settings: dict) -> dict:
+    values = {key: settings[key] for key in DEFAULT_SETTINGS}
     with connection() as conn:
-        conn.execute("UPDATE settings SET values_json = %s WHERE id = 1", (Jsonb(settings),))
-    return settings
+        conn.execute("UPDATE settings SET values_json = %s WHERE id = 1", (Jsonb(values),))
+    return values
+
+
+def database_available() -> bool:
+    try:
+        with connection() as conn:
+            conn.execute("SELECT 1")
+    except psycopg.Error:
+        return False
+    return True
 
 
 def write_chat_request(record: dict) -> None:

@@ -44,6 +44,16 @@ class ChatHistoryTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             app.ChatRequest(message="Hi", history=[{"role": "user", "content": "x" * 3001}])
 
+    def test_unusual_conversation_ids_are_dropped_not_rejected(self):
+        for value, expected in (
+            ("conv_1796240000000_abcd12345", "conv_1796240000000_abcd12345"),
+            ("session.1:2", "session.1:2"),
+            (12345, "12345"),
+            ("", None), ("x" * 129, None), ("has space", None), (True, None), ({"id": 1}, None),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(app.ChatRequest(message="Hi", conversationId=value).conversation_id, expected)
+                self.assertEqual(app.CompatibleChatRequest(query="Hi", conversation_id=value).conversation_id, expected)
 
     def test_blocked_history_is_dropped_not_sent(self):
         history = [

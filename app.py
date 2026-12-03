@@ -10,10 +10,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 
+import psycopg
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from openai import (
     APIConnectionError,
     APIError,
@@ -22,8 +23,9 @@ from openai import (
     OpenAI,
     RateLimitError,
 )
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 from storage import (
+    database_available,
     database_session,
     load_settings,
     get_error_logs,
@@ -86,6 +88,14 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Parisi Copilot 1 API - Primary + Fallback", lifespan=lifespan)
+
+
+@app.exception_handler(psycopg.Error)
+def database_unavailable(request: Request, exc: psycopg.Error) -> JSONResponse:
+    # Visitor chat does not reach this: it falls back to the last known settings
+    # and its logging failures are caught. Admin routes need the database.
+    logger.error("Database error on %s: %s", request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
 
 
 def tokens_match(supplied: Optional[str], expected: str) -> bool:
@@ -370,11 +380,23 @@ class HistoryMessage(BaseModel):
     content: str = Field(min_length=1, max_length=3000)
 
 
+CONVERSATION_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
+
 class ChatConversation(BaseModel):
     conversation_id: Optional[str] = Field(
-        default=None, min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$",
-        validation_alias=AliasChoices("conversation_id", "conversationId"),
+        default=None, validation_alias=AliasChoices("conversation_id", "conversationId"),
     )
+
+    @field_validator("conversation_id", mode="before")
+    @classmethod
+    def drop_unusable_conversation_id(cls, value: Any) -> Optional[str]:
+        # The ID is only logged, so an unusual one is dropped, never rejected.
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)
+        if isinstance(value, str) and CONVERSATION_ID_PATTERN.fullmatch(value):
+            return value
+        return None
 
 
 class ChatRequest(ChatConversation):
@@ -1054,9 +1076,13 @@ def health() -> Dict[str, Any]:
     except KnowledgeFileError as exc:
         raise HTTPException(status_code=503, detail="Course information unavailable") from exc
     settings = load_settings()
+    # A database outage does not fail the check: chat keeps answering with the
+    # last known settings, and a failing check would make Render restart the
+    # service, which cannot start while the database is down.
     return {
         "status": "ok",
         "service": "parisi-copilot-api",
+        "database": "ok" if database_available() else "unavailable",
         "primary_model": settings["primary_model"],
         "fallback_model": settings["fallback_model"],
         "fallback_model_callable_id": settings["fallback_model_callable_id"],

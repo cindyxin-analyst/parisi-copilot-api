@@ -106,6 +106,6 @@ Paste the admin secret into **Admin token**, click **Apply**, and confirm settin
 - WordPress must call the public Render HTTPS URL.
 - One PostgreSQL row per chat request powers telemetry and recent request history. Operational errors also appear in Render service logs.
 - Question and answer recording is off by default. Enable `LOG_MESSAGE_CONTENT=true` only when the client wants transcript retention. This affects new turns. Stored transcripts remain until removed.
-- To group turns, send the same optional `conversation_id` for each request in a conversation. Forerunner Pro's Conversation ID payload field (`conversationId`) is supported. Clients that omit it still generate individual request records.
+- To group turns, send the same optional `conversation_id` for each request in a conversation. Forerunner Pro's Conversation ID payload field (`conversationId`) is supported. Clients that omit it still generate individual request records. An ID longer than 128 characters, or containing characters other than letters, digits, `_`, `-`, `.` and `:`, is not stored; the request is still answered.
 - After deploying, save a setting and note a recent request. Restart or redeploy, reopen the dashboard and confirm both persist.
 - Model fallback remains automatic and backend-only; WordPress should not select a model.

@@ -67,6 +67,7 @@ Both WordPress endpoints return HTTP 503 when the model needs the course brief a
 - `GET /health`
 - Startup requires a readable UTF-8 `KNOWLEDGE_FILE` containing non-whitespace text.
 - After startup, this endpoint rechecks the brief on disk and returns 503 if it becomes unavailable. A healthy response includes the current model configuration. The check makes no model call.
+- `database` reports `ok` or `unavailable`. A database outage does not fail the check: chat keeps answering with the last saved settings, and admin data routes return 503 until PostgreSQL is reachable again.
 
 ### Admin Dashboard
 
@@ -140,6 +141,7 @@ Expected `/health` output:
 {
   "status": "ok",
   "service": "parisi-copilot-api",
+  "database": "ok",
   "primary_model": "gpt-4o-mini",
   "fallback_model": "gpt-5.4-nano",
   "fallback_model_callable_id": "gpt-5.4-nano",
