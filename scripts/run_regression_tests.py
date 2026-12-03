@@ -5,7 +5,8 @@ Usage:
 
 Set CHAT_API_TOKEN in the environment to the server's value: most questions
 use /wp-chat or /wp-chat-compatible, which return 401 without it. Set
-ADMIN_TOKEN too when the server has one configured; it is required for /chat.
+ADMIN_TOKEN too; /chat requires it unless the server runs with the local
+ALLOW_UNAUTHENTICATED_ADMIN override.
 
 Reads tests/copilot_regression_questions.csv, POSTs each question to the
 API, applies the same pass/fail rules as the PowerShell script, and writes

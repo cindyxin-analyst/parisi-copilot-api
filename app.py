@@ -41,6 +41,9 @@ logger = logging.getLogger("uvicorn.error")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
+ALLOW_UNAUTHENTICATED_ADMIN = (
+    os.getenv("ALLOW_UNAUTHENTICATED_ADMIN", "").strip().lower() == "true"
+)
 CHAT_API_TOKEN = os.getenv("CHAT_API_TOKEN", "").strip()
 allowed_origins_value = os.getenv("CHAT_ALLOWED_ORIGINS", "").strip()
 CHAT_ALLOWED_ORIGINS = (
@@ -77,6 +80,11 @@ initialize_database()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not ADMIN_TOKEN:
+        if ALLOW_UNAUTHENTICATED_ADMIN:
+            logger.warning("ADMIN_TOKEN is unset. Local unauthenticated admin access is enabled.")
+        else:
+            logger.warning("ADMIN_TOKEN is unset. Admin API requests and /chat will return 503.")
     load_parisi_knowledge()
     yield
 
@@ -1011,7 +1019,11 @@ def persist_chat_log(
 def require_admin_token(
     x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
 ) -> None:
-    if ADMIN_TOKEN and not tokens_match(x_admin_token, ADMIN_TOKEN):
+    if not ADMIN_TOKEN:
+        if ALLOW_UNAUTHENTICATED_ADMIN:
+            return
+        raise HTTPException(status_code=503, detail="Admin authentication is not configured")
+    if not tokens_match(x_admin_token, ADMIN_TOKEN):
         raise HTTPException(status_code=401, detail="Invalid or missing admin token")
 
 

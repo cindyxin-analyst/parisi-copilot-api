@@ -2,6 +2,7 @@
 
 Branches: `bounded-usage` (merged in #10, §1–7), `remember-conversation`
 (merged in #12, §8), and `fix/knowledge-validation-and-chat-503` (merged in #13, §9).
+Section 10 records the locally verified changes on `admin-token`.
 Updated as work lands; one entry per change, newest
 commits at the bottom of each section.
 
@@ -144,6 +145,12 @@ to send “What is AOS Online?” and confirm a 200 with a course answer.
 Monitor chat 503s for brief failures and model outages. `/health` checks the brief
 without calling a model.
 
+## 10. Admin token enforcement
+
+Previously, omitting `ADMIN_TOKEN` opened the settings API and exposed diagnostic data. The API now returns HTTP 503 when the token is unset or blank. This protects model settings (read and write), telemetry, error logs, and the diagnostic `POST /chat` route. Startup logs warn when the token is missing and identify whether access is disabled or the local override is active.
+
+Local route tests cover all five endpoints. With a configured token, a missing or incorrect `X-Admin-Token` returns 401 and the correct token allows the request (200 for the test inputs). For local development, `ALLOW_UNAUTHENTICATED_ADMIN=true` opens access only when the token is empty; it must never be set in production. The dashboard token entry was also verified manually on a local server.
+
 ---
 
 ## How to verify
@@ -164,6 +171,6 @@ After deploying, run the live regression suite:
 
 ## Open follow-ups (tracked as GitHub issues)
 
-- **Production chat setup:** set the shared token on the new Render service and in Forerunner, then verify a reply on the test page.
-- **Admin token:** fail closed when `ADMIN_TOKEN` is unset
+- **Production chat setup.** Set `CHAT_API_TOKEN` on Render and in Forerunner’s API Key Header settings. Verify a course answer on the WordPress test page.
+- **Production admin handoff.** Set a separate `ADMIN_TOKEN` on Render, share it with the client through a password manager, and verify that applying it at `/admin` loads settings and telemetry. [Render deployment guide](render_deployment_guide.md)
 - **Postgres:** move logs and settings off Render's ephemeral disk

@@ -151,15 +151,52 @@ class ChatRouteAccessTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app.app)
 
-    @patch.object(app, "ADMIN_TOKEN", "secret-admin")
-    def test_full_chat_route_requires_admin_token(self):
-        response = self.client.post("/chat", json={"message": ""})
-        self.assertEqual(response.status_code, 401)
-        with patch.object(app, "persist_chat_log"):
-            response = self.client.post(
-                "/chat", json={"message": ""}, headers={"X-Admin-Token": "secret-admin"}
-            )
-        self.assertEqual(response.status_code, 200)
+    def test_admin_api_authentication(self):
+        settings = {
+            "primary_model": "test",
+            "fallback_model": "gpt-5.4-nano",
+            "fallback_model_callable_id": "gpt-5.4-nano",
+            "timeout_seconds": 20,
+            "fallback_enabled": True,
+        }
+        routes = [
+            ("GET", "/admin/settings", None),
+            ("POST", "/admin/settings", settings),
+            ("GET", "/admin/telemetry", None),
+            ("GET", "/admin/errors", None),
+            ("POST", "/chat", {"message": "test"}),
+        ]
+        cases = [
+            # Configured token, local override, supplied token, status
+            ("", False, None, 503),
+            ("", False, "arbitrary", 503),
+            ("", True, None, 200),
+            ("secret", False, None, 401),
+            ("secret", False, "wrong", 401),
+            ("secret", False, "", 401),
+            ("secret", True, None, 401),
+            ("secret", False, "secret", 200),
+        ]
+        for token, override, supplied, status in cases:
+            with (
+                patch.object(app, "ADMIN_TOKEN", token),
+                patch.object(app, "ALLOW_UNAUTHENTICATED_ADMIN", override),
+                patch.object(app, "load_settings", return_value=settings),
+                patch.object(app, "save_settings") as save,
+                patch.object(app, "get_telemetry", return_value={}),
+                patch.object(app, "get_error_logs", return_value=[]),
+                patch.object(app, "process_chat_message", return_value=sample_result()) as chat,
+            ):
+                headers = {"X-Admin-Token": supplied} if supplied is not None else {}
+                for method, path, body in routes:
+                    with self.subTest(path=path, method=method, token=token, override=override, supplied=supplied):
+                        response = self.client.request(method, path, json=body, headers=headers)
+                        self.assertEqual(response.status_code, status)
+                if status != 200:
+                    save.assert_not_called()
+                    chat.assert_not_called()
+
+    def test_full_chat_route_hidden_from_openapi(self):
         self.assertNotIn("/chat", self.client.get("/openapi.json").json()["paths"])
 
     def test_wordpress_chat_authentication(self):

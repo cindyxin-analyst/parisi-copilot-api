@@ -38,9 +38,18 @@ PRIMARY_MAX_OUTPUT_TOKENS=600
 FALLBACK_MAX_OUTPUT_TOKENS=1500
 ```
 
-Generate one shared secret locally with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
-Save it in your password manager and set it as `CHAT_API_TOKEN` in the new Render service’s Environment settings before deployment.
-Each developer can use a separate token in their local `.env`.
+Run the generator twice to create two independent secrets. Save both in your password manager.
+
+```sh
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+| Render Environment setting | Who uses the same value |
+|---|---|
+| `CHAT_API_TOKEN` | Enter it in Forerunner’s **API Key** field with header name `X-Chat-Token`. WordPress sends it server-side. |
+| `ADMIN_TOKEN` | Share it with the client through a password manager for access to the admin dashboard. |
+
+Leave `ALLOW_UNAUTHENTICATED_ADMIN` unset on Render. Save the environment changes and deploy.
 
 ## D. Post-deploy test commands
 
@@ -85,7 +94,7 @@ Follow the [Forerunner setup guide](forerunner_setup.md) to connect WordPress to
 https://<new-service>.onrender.com/admin
 ```
 
-The dashboard data requests require `X-Admin-Token` when `ADMIN_TOKEN` is configured.
+Paste the admin secret into **Admin token**, click **Apply**, and confirm settings and telemetry load. Refreshing the page clears the token. The dashboard data requests require `X-Admin-Token`. Without a configured `ADMIN_TOKEN`, the admin API and `/chat` return 503.
 
 ## G. Notes
 
