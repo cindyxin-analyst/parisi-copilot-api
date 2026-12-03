@@ -324,14 +324,16 @@
       </section>
 
       <section class="card wide">
-        <h2>Error Logs</h2>
+        <h2>Recent chat requests</h2>
 
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>Timestamp</th>
+                <th>Conversation ID</th>
                 <th>User question</th>
+                <th>Answer</th>
                 <th>Primary model</th>
                 <th>Fallback model</th>
                 <th>Used model</th>
@@ -488,7 +490,9 @@
               return `
                 <tr>
                   <td>${escapeHtml(row.timestamp)}</td>
-                  <td class="question">${escapeHtml(row.user_question)}</td>
+                  <td>${escapeHtml(row.conversation_id || "—")}</td>
+                  <td class="question">${escapeHtml(row.user_question || "—")}</td>
+                  <td class="question">${escapeHtml(row.answer || "—")}</td>
                   <td>${escapeHtml(row.primary_model)}</td>
                   <td>${escapeHtml(row.fallback_model)}</td>
                   <td>${escapeHtml(row.used_model || "—")}</td>
@@ -503,7 +507,7 @@
               `;
             })
             .join("")
-        : '<tr><td colspan="12">No errors or fallback events recorded.</td></tr>';
+        : '<tr><td colspan="14">No chat requests recorded.</td></tr>';
     }
 
     async function loadDashboard() {

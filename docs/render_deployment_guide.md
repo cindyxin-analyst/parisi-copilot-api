@@ -24,6 +24,8 @@ Connect the GitHub repository, choose the deployment branch, and use the reposit
 ## C. Render environment variables
 
 ```text
+DATABASE_URL
+LOG_MESSAGE_CONTENT=false
 OPENAI_API_KEY
 PRIMARY_MODEL
 FALLBACK_MODEL
@@ -37,6 +39,8 @@ KNOWLEDGE_FILE
 PRIMARY_MAX_OUTPUT_TOKENS=600
 FALLBACK_MAX_OUTPUT_TOKENS=1500
 ```
+
+Create a paid Render Postgres instance in the same region as the web service. The 0.1 CPU / 256 MB instance with 1 GB and storage autoscaling is a starting size for this service. Set `DATABASE_URL` on the web service to the database's internal connection URL. Before the first deploy, export any existing SQLite history, JSONL logs and live dashboard settings you need from the running instance. New PostgreSQL tables start empty. Set the model, timeout and fallback environment values to the desired initial settings. Subsequent deploys keep dashboard edits.
 
 Run the generator twice to create two independent secrets. Save both in your password manager.
 
@@ -100,7 +104,8 @@ Paste the admin secret into **Admin token**, click **Apply**, and confirm settin
 
 - Localhost URLs such as `http://127.0.0.1:8000` cannot be used by WordPress after deployment.
 - WordPress must call the public Render HTTPS URL.
-- For the MVP, SQLite logging is acceptable on a single instance.
-- Render's default filesystem is ephemeral. Use a persistent disk if logs must survive deploys and restarts.
-- For production or horizontal scaling, consider PostgreSQL for long-term logs.
+- One PostgreSQL row per chat request powers telemetry and recent request history. Operational errors also appear in Render service logs.
+- Question and answer recording is off by default. Enable `LOG_MESSAGE_CONTENT=true` only when the client wants transcript retention. This affects new turns. Stored transcripts remain until removed.
+- To group turns, send the same optional `conversation_id` for each request in a conversation. Forerunner Pro's Conversation ID payload field (`conversationId`) is supported. Clients that omit it still generate individual request records.
+- After deploying, save a setting and note a recent request. Restart or redeploy, reopen the dashboard and confirm both persist.
 - Model fallback remains automatic and backend-only; WordPress should not select a model.

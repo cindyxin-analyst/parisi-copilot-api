@@ -238,6 +238,7 @@ How can I help you today?
     const sendBtn = document.getElementById("send-btn");
     const suggestionBtns = document.querySelectorAll(".suggestion");
     const history = [];
+    const conversationId = globalThis.crypto?.randomUUID?.();
 
     function cleanTerminology(text) {
       if (!text) return "";
@@ -318,6 +319,7 @@ How can I help you today?
           },
           body: JSON.stringify({
             message: message,
+            conversation_id: conversationId,
             history: history.slice(-6)
           })
         });

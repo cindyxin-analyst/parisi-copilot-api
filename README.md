@@ -85,7 +85,7 @@ The user does not manually select the fallback model.
 
 ### Logging
 
-The system records operational metrics in SQLite and JSONL for dashboard reporting.
+The system records operational metrics in PostgreSQL for dashboard reporting.
 Visitor questions, answers, and error details are omitted by default. Set
 `LOG_MESSAGE_CONTENT=true` explicitly to include them in new records. Existing
 logs are not removed by this setting.
@@ -162,15 +162,6 @@ parisi-copilot-api/
 ├── .env.example
 ├── env.sample
 │
-├── config/
-│   └── settings.json
-│
-├── data/
-│   └── copilot_logs.db
-│
-├── logs/
-│   └── chat_logs.jsonl
-│
 └── knowledge/
     └── Parisi_Copilot1_Approved_Knowledge_v1.txt
 ```
@@ -201,10 +192,14 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 ### Step 3: Install dependencies
 
 ```powershell
-pip install -U fastapi uvicorn openai python-dotenv pydantic
+pip install -r requirements.txt
 ```
 
 ### Step 4: Configure `.env`
+
+With local PostgreSQL running, create the development database once with `createdb parisi_copilot_dev`. Adjust the connection URL below if your PostgreSQL role requires a hostname, username or password. The API creates its tables on startup.
+
+Run `python -m unittest discover -s tests` from the repository root. Database tests create and remove uniquely named databases using the local PostgreSQL role. Set `TEST_POSTGRES_ADMIN_URL` if your local maintenance connection requires credentials. Tests use mocked model responses; a dummy `OPENAI_API_KEY` is sufficient.
 
 Create or update `.env`:
 
@@ -218,7 +213,7 @@ MODEL_TIMEOUT_SECONDS=20
 FALLBACK_ENABLED=true
 
 KNOWLEDGE_FILE=knowledge/Parisi_Copilot1_Approved_Knowledge_v1.txt
-CHAT_LOG_FILE=logs/chat_logs.jsonl
+DATABASE_URL=postgresql:///parisi_copilot_dev
 
 CHAT_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:8000,https://anatomyofspeed.com,https://parisischool.com
 
@@ -643,7 +638,7 @@ The answer redirects the user to AOS Online, AOS Live (Advanced), enrollment, or
 
 ### Test 5: Forced Fallback
 
-Temporarily set the primary model to a fake model in `config/settings.json` or through the admin dashboard:
+Temporarily set the primary model to a fake model through the admin dashboard:
 
 ```json
 {
@@ -739,7 +734,7 @@ Local chatbot demo
 WordPress-friendly API endpoint
 Automatic primary/fallback model logic
 Admin dashboard
-SQLite logging
+PostgreSQL request logging
 Token usage telemetry
 Fallback usage tracking
 Error logs

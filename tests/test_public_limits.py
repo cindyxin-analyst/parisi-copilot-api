@@ -1,8 +1,5 @@
 import asyncio
-import json
-import tempfile
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -111,40 +108,18 @@ class OutputLimitTests(unittest.TestCase):
                 raise app.EmptyModelResponse("empty")
             return {"answer": "Fallback answer.", "usage": None, "latency_ms": 5}
 
-        with patch.object(app, "call_openai_model", side_effect=fake_call), \
+        with patch.object(app, "load_settings", return_value=storage.DEFAULT_SETTINGS), \
+             patch.object(app, "call_openai_model", side_effect=fake_call), \
              patch.object(app, "persist_chat_log"):
             result = app.process_chat_message("What is AOS Online?", "wp-chat")
         self.assertEqual(result.answer, "Fallback answer.")
         self.assertTrue(result.fallback_success)
         self.assertEqual(result.error_type, "EmptyModelResponse")
 
-    def test_logging_default_and_opt_in(self):
-        result = sample_result()
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            with patch.object(storage, "DATABASE_FILE", path / "logs.db"), \
-                 patch.object(app, "CHAT_LOG_FILE", str(path / "logs.jsonl")):
-                storage.initialize_database()
-                with patch.object(app, "LOG_MESSAGE_CONTENT", False):
-                    app.persist_chat_log(result, "private question", "success", "chat")
-                logged = json.loads((path / "logs.jsonl").read_text())
-                self.assertNotIn("private", json.dumps(logged))
-                # Operational error details are not visitor content and are kept.
-                self.assertEqual(logged["error_message"], "upstream timed out")
-                self.assertEqual(storage.get_error_logs(1)[0]["user_question"], "")
-                with patch.object(app, "LOG_MESSAGE_CONTENT", True):
-                    app.persist_chat_log(result, "private question", "success", "chat")
-                logged = json.loads((path / "logs.jsonl").read_text().splitlines()[-1])
-                self.assertEqual(logged["answer"], "private answer")
-                self.assertEqual(storage.get_error_logs(1)[0]["user_question"], "private question")
-
     def test_logging_failure_does_not_fail_the_request(self):
-        with patch.object(app, "write_chat_log", side_effect=OSError("disk full")), \
-             patch.object(app, "write_sqlite_log", side_effect=Exception("db locked")) as sqlite_writer, \
-             self.assertLogs(app.logger, level="ERROR") as logs:
+        with patch.object(app, "write_chat_request", side_effect=Exception("db unavailable")), \
+             self.assertLogs(app.logger, level="ERROR"):
             app.persist_chat_log(sample_result(), "q", "success", "chat")
-        sqlite_writer.assert_called_once()  # still attempted after the JSONL failure
-        self.assertEqual(len(logs.records), 2)
 
 
 class ChatRouteAccessTests(unittest.TestCase):
