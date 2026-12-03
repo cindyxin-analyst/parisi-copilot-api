@@ -70,11 +70,11 @@ class ChatHistoryTests(unittest.TestCase):
 
     def test_all_chat_routes_pass_history(self):
         body_history = [{"role": "user", "content": "What is AOS Live?"}]
-        client = TestClient(app.app, headers={"X-Chat-Token": "test-token"})
+        client = TestClient(app.app, headers={"X-Chat-Token": "test-token", "X-Admin-Token": "test-admin"})
         with patch.object(app, "process_chat_message", wraps=app.process_chat_message) as process, \
              patch.object(app, "call_openai_model", return_value=MODEL_REPLY), \
              patch.object(app, "persist_chat_log"), \
-             patch.object(app, "ADMIN_TOKEN", ""), \
+             patch.object(app, "ADMIN_TOKEN", "test-admin"), \
              patch.object(app, "CHAT_API_TOKEN", "test-token"):
             for path, body in (
                 ("/chat", {"message": "How much?"}),

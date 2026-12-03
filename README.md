@@ -224,6 +224,8 @@ CHAT_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:8000,https://anatomy
 
 CHAT_API_TOKEN=
 ADMIN_TOKEN=
+# Local development only. Ignored on Render.
+ALLOW_UNAUTHENTICATED_ADMIN=false
 ```
 
 For local WordPress chat testing, generate a development token with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` and assign the output to `CHAT_API_TOKEN` in your local `.env`. Each developer can use their own value. Restart the server after editing `.env`.
@@ -303,6 +305,7 @@ PowerShell test:
 
 ```powershell
 $response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/chat" `
+  -Headers @{"X-Admin-Token"=$env:ADMIN_TOKEN} `
   -Method POST `
   -ContentType "application/json" `
   -Body '{"message":"What is AOS Live (Advanced)?"}'
@@ -518,7 +521,7 @@ GET /admin/telemetry
 PowerShell:
 
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/telemetry"
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/telemetry" -Headers @{"X-Admin-Token"=$env:ADMIN_TOKEN}
 ```
 
 ### Error Logs
@@ -530,12 +533,12 @@ GET /admin/errors?limit=50
 PowerShell:
 
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/errors?limit=50"
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/errors?limit=50" -Headers @{"X-Admin-Token"=$env:ADMIN_TOKEN}
 ```
 
 ---
 
-## 13. Optional Admin Token
+## 13. Admin Token
 
 If `ADMIN_TOKEN` is set in `.env`, admin API requests require this header:
 
@@ -543,7 +546,9 @@ If `ADMIN_TOKEN` is set in `.env`, admin API requests require this header:
 X-Admin-Token: your_token_here
 ```
 
-If `ADMIN_TOKEN` is empty or missing, admin endpoints are open for local MVP testing.
+Generate a separate admin secret with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Save it in your password manager and set `ADMIN_TOKEN` in the Render service’s **Environment** settings, then redeploy. Open `/admin`, paste the value into **Admin token**, and click **Apply**.
+
+With an empty or missing token, the admin API and `/chat` return 503. For local development, leave `ADMIN_TOKEN` empty, set `ALLOW_UNAUTHENTICATED_ADMIN=true` in your local `.env`, and restart the server. A configured token always takes precedence. Render ignores the local override.
 
 ---
 
@@ -595,6 +600,7 @@ latency_seconds exists
 
 ```powershell
 $response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/chat" `
+  -Headers @{"X-Admin-Token"=$env:ADMIN_TOKEN} `
   -Method POST `
   -ContentType "application/json" `
   -Body '{"message":"What is AOS Live (Advanced)?"}'
@@ -649,6 +655,7 @@ Then test:
 
 ```powershell
 $response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/chat" `
+  -Headers @{"X-Admin-Token"=$env:ADMIN_TOKEN} `
   -Method POST `
   -ContentType "application/json" `
   -Body '{"message":"What is AOS Live (Advanced)?"}'
@@ -738,7 +745,7 @@ Fallback usage tracking
 Error logs
 Health check
 Basic CORS support
-Optional chat/admin tokens
+Chat and admin token authentication
 Terminology cleanup
 Encoding cleanup
 Protected content refusal
