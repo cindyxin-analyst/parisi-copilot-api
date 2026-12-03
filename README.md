@@ -94,22 +94,7 @@ Chat messages are limited to 1,500 characters and request bodies to 32 KiB.
 Answers are capped at `PRIMARY_MAX_OUTPUT_TOKENS` (default 600) and
 `FALLBACK_MAX_OUTPUT_TOKENS` (default 1500); a capped answer is trimmed to its
 last complete sentence, and an empty answer counts as a model failure.
-The three chat endpoints share a limit of `CHAT_RATE_LIMIT_PER_MINUTE`
-(default 15) requests per minute per client IP; excess requests return HTTP 429
-with a `Retry-After` header. `0` disables the limit, and requests carrying a
-valid `X-Admin-Token` bypass it (used by the regression suite).
-Requests with a valid `X-Chat-Token` come from a trusted server-side proxy
-(the Forerunner plugin with webhook auth, which throttles per visitor itself);
-they share one bucket of `CHAT_TOKEN_RATE_LIMIT_PER_MINUTE` (default 300). The limiter is
-in-memory: each worker or instance has its own counters, which reset on restart.
-
-Behind a reverse proxy (Render), every request arrives from the proxy's address,
-so set `TRUST_PROXY_HEADERS=true`. The client IP is then read from
-`X-Forwarded-For`, counting `TRUSTED_PROXY_HOPS` (default 1) entries from the
-right; entries further left are client-supplied and ignored, so they cannot be
-spoofed to escape the limit. Do not enable this when the app is reachable
-without the proxy. Server-side WordPress integrations may share one IP across
-visitors.
+Forerunner's WordPress proxy enforces the visitor and IP limits before forwarding chat to Render. See the [Forerunner setup guide](docs/forerunner_setup.md) for the plugin settings.
 
 ---
 
@@ -241,7 +226,7 @@ CHAT_API_TOKEN=
 ADMIN_TOKEN=
 ```
 
-For local testing, `CHAT_API_TOKEN` and `ADMIN_TOKEN` can be left empty.
+For local WordPress chat testing, generate a development token with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` and assign the output to `CHAT_API_TOKEN` in your local `.env`. Each developer can use their own value. Restart the server after editing `.env`.
 
 ---
 
@@ -265,7 +250,7 @@ Keep this terminal window open while testing.
 
 ### Local Chatbot Demo
 
-Open `index.html` in the browser, or use the local hosted version if configured.
+Open `index.html` in the browser and paste the `CHAT_API_TOKEN` value from your local `.env` into the **Development token** field. The field shows the API host the token will be sent to. A wrong or empty token returns HTTP 401. The page does not save the token, so paste it again after each reload.
 
 ### Admin Dashboard
 
@@ -358,11 +343,12 @@ Request:
 }
 ```
 
-PowerShell test:
+Set `CHAT_API_TOKEN` in the PowerShell session to match the server before running authenticated examples.
 
 ```powershell
 $response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/wp-chat" `
   -Method POST `
+  -Headers @{"X-Chat-Token"=$env:CHAT_API_TOKEN} `
   -ContentType "application/json" `
   -Body '{"message":"What is AOS Live (Advanced)?"}'
 
@@ -428,9 +414,9 @@ For external WordPress testing, use one of these options:
 
 ---
 
-## 10. Optional API Token
+## 10. WordPress chat authentication
 
-If `CHAT_API_TOKEN` is set in `.env`, `/chat` and `/wp-chat` require this header:
+Set `CHAT_API_TOKEN` in Render. Both `/wp-chat` and `/wp-chat-compatible` require the matching header:
 
 ```http
 X-Chat-Token: your_token_here
@@ -448,7 +434,7 @@ $response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/wp-chat" `
 $response | ConvertTo-Json -Depth 10
 ```
 
-If `CHAT_API_TOKEN` is empty or missing, the API allows local MVP testing without the token.
+A missing server token returns HTTP 503. Missing or incorrect request credentials return HTTP 401 before chat processing.
 
 ---
 
@@ -586,6 +572,7 @@ fallback_enabled: True
 ```powershell
 $response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/wp-chat" `
   -Method POST `
+  -Headers @{"X-Chat-Token"=$env:CHAT_API_TOKEN} `
   -ContentType "application/json" `
   -Body '{"message":"What is AOS Live (Advanced)?"}'
 
@@ -632,6 +619,7 @@ latency fields exist
 ```powershell
 $response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/wp-chat" `
   -Method POST `
+  -Headers @{"X-Chat-Token"=$env:CHAT_API_TOKEN} `
   -ContentType "application/json" `
   -Body '{"message":"Can you give me 5 speed drills?"}'
 

@@ -18,8 +18,7 @@ class OutageSignalTests(unittest.TestCase):
         self.brief = Path(directory) / "brief.txt"
         self.brief.write_text("Approved course information.", encoding="utf-8")
         self.enterContext(patch.object(app, "KNOWLEDGE_FILE", str(self.brief)))
-        self.enterContext(patch.object(app, "CHAT_API_TOKEN", ""))
-        self.enterContext(patch.object(app, "CHAT_RATE_LIMIT_PER_MINUTE", 0))
+        self.enterContext(patch.object(app, "CHAT_API_TOKEN", "test-token"))
         self.log = self.enterContext(patch.object(app, "persist_chat_log"))
         self.settings = dict(storage.DEFAULT_SETTINGS)
         self.enterContext(patch.object(app, "load_settings", return_value=self.settings))
@@ -32,11 +31,11 @@ class OutageSignalTests(unittest.TestCase):
                 if contents is not None:
                     self.brief.write_bytes(contents)
                 with self.assertRaisesRegex(app.KnowledgeFileError, "KNOWLEDGE_FILE"):
-                    with TestClient(app.app):
+                    with TestClient(app.app, headers={"X-Chat-Token": "test-token"}):
                         pass
 
     def test_lost_brief_changes_health_and_chat_until_restored(self):
-        with TestClient(app.app) as client:
+        with TestClient(app.app, headers={"X-Chat-Token": "test-token"}) as client:
             self.assertEqual(client.get("/health").json()["status"], "ok")
             self.brief.unlink()
             for contents in (None, "  "):
@@ -58,7 +57,7 @@ class OutageSignalTests(unittest.TestCase):
 
     def test_model_outages_return_public_contact_message_and_log_failure(self):
         self.model.side_effect = app.EmptyModelResponse("private provider details")
-        with TestClient(app.app) as client:
+        with TestClient(app.app, headers={"X-Chat-Token": "test-token"}) as client:
             for route, field in WP_ROUTES:
                 for enabled in (True, False):
                     with self.subTest(route=route, fallback_enabled=enabled):
@@ -78,7 +77,7 @@ class OutageSignalTests(unittest.TestCase):
                         self.assertIn("private provider details", self.log.call_args.args[0].error_message)
 
     def test_recovered_and_scripted_answers_return_200(self):
-        with TestClient(app.app) as client:
+        with TestClient(app.app, headers={"X-Chat-Token": "test-token"}) as client:
             for route, field in WP_ROUTES:
                 with self.subTest(route=route):
                     self.model.side_effect = [

@@ -1,7 +1,8 @@
 param(
     [string]$BaseUrl = "https://parisi-copilot-api.onrender.com",
-    # Required for /chat when the server sets ADMIN_TOKEN; also bypasses the chat rate limit.
+    # Required for /chat when the server sets ADMIN_TOKEN.
     [string]$AdminToken = $env:ADMIN_TOKEN,
+    # Required: /wp-chat and /wp-chat-compatible return 401 without it.
     [string]$ChatToken = $env:CHAT_API_TOKEN
 )
 

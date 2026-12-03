@@ -26,4 +26,4 @@ In Forerunner AI Live Chat 2.9.1, the direct webhook widget parses JSON even on 
 
 With the WordPress webhook proxy enabled, the proxy preserves the upstream 503 but replaces its body with a WordPress error. A site using the proxy needs a WordPress-side contact link or error handler for visitors to see the contact option. [Proxy source](https://plugins.svn.wordpress.org/forerunner-ai-live-chat/tags/2.9.1/forerunner-ai-live-chat.php)
 
-For the production rollout, point the widget on the test WordPress page at the new server's `/wp-chat` URL. Send “What is AOS Online?” and confirm the browser receives HTTP 200 and the widget displays a course answer. The outage cases are covered by the local API tests.
+For the production rollout, set the new server's `/wp-chat` URL and configure API Key Header authentication as described in the [Forerunner setup guide](forerunner_setup.md). Send “What is AOS Online?” and confirm the browser receives HTTP 200 and the widget displays a course answer. The outage cases are covered by the local API tests.

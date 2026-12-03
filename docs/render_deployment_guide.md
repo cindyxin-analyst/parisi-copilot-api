@@ -1,8 +1,6 @@
 # Render MVP Deployment Guide
 
-**Deployment Status: PASS**
-
-Public API Base URL: `https://parisi-copilot-api.onrender.com`
+Replace `<new-service>` below with the production Render service name.
 
 ## A. Prerequisites
 
@@ -36,35 +34,32 @@ CHAT_ALLOWED_ORIGINS
 CHAT_API_TOKEN
 ADMIN_TOKEN
 KNOWLEDGE_FILE
-TRUST_PROXY_HEADERS=true
-TRUSTED_PROXY_HOPS=1
-CHAT_RATE_LIMIT_PER_MINUTE=15
-CHAT_TOKEN_RATE_LIMIT_PER_MINUTE=300
 PRIMARY_MAX_OUTPUT_TOKENS=600
 FALLBACK_MAX_OUTPUT_TOKENS=1500
 ```
 
-`TRUST_PROXY_HEADERS=true` is required on Render: without it every visitor
-shares the proxy's IP and therefore a single rate-limit bucket. After the first
-deploy, confirm the hop count by checking that two different networks are
-limited independently.
-
-Use `.env.example` as the non-secret template. Set `CHAT_ALLOWED_ORIGINS` to the exact production WordPress origins. If tokens are configured, add `X-Chat-Token` or `X-Admin-Token` to the corresponding test request.
+Generate one shared secret locally with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+Save it in your password manager and set it as `CHAT_API_TOKEN` in the new Render service’s Environment settings before deployment.
+Each developer can use a separate token in their local `.env`.
 
 ## D. Post-deploy test commands
 
-```powershell
-Invoke-RestMethod -Uri "https://parisi-copilot-api.onrender.com/health"
+For authenticated checks, set the matching token in the shell running PowerShell.
 
-$response = Invoke-RestMethod -Uri "https://parisi-copilot-api.onrender.com/wp-chat" `
+```powershell
+Invoke-RestMethod -Uri "https://<new-service>.onrender.com/health"
+
+$response = Invoke-RestMethod -Uri "https://<new-service>.onrender.com/wp-chat" `
   -Method POST `
+  -Headers @{"X-Chat-Token"=$env:CHAT_API_TOKEN} `
   -ContentType "application/json" `
   -Body '{"message":"What is AOS Live (Advanced)?"}'
 
 $response | ConvertTo-Json -Depth 10
 
-$response = Invoke-RestMethod -Uri "https://parisi-copilot-api.onrender.com/chat" `
+$response = Invoke-RestMethod -Uri "https://<new-service>.onrender.com/chat" `
   -Method POST `
+  -Headers @{"X-Admin-Token"=$env:ADMIN_TOKEN} `
   -ContentType "application/json" `
   -Body '{"message":"What is AOS Live (Advanced)?"}'
 
@@ -75,60 +70,19 @@ Complete test harness:
 
 ```powershell
 .\scripts\test_api_endpoints.ps1 `
-  -BaseUrl "https://parisi-copilot-api.onrender.com" `
+  -BaseUrl "https://<new-service>.onrender.com" `
   -ChatToken "YOUR_CHAT_TOKEN" `
   -AdminToken "YOUR_ADMIN_TOKEN"
 ```
 
 ## E. WordPress plugin endpoint
 
-Recommended endpoint:
-
-```text
-https://parisi-copilot-api.onrender.com/wp-chat
-```
-
-Request:
-
-```json
-{
-  "message": "What is AOS Live (Advanced)?"
-}
-```
-
-Expected response:
-
-```json
-{
-  "answer": "...",
-  "model_used": "gpt-4o-mini",
-  "fallback_model": "gpt-5.4-nano",
-  "fallback_used": false,
-  "latency_seconds": 1.24
-}
-```
-
-Final WordPress plugin configuration:
-
-| Setting | Value |
-|---|---|
-| API URL | `https://parisi-copilot-api.onrender.com/wp-chat` |
-| Method | `POST` |
-| Content-Type | `application/json` |
-| Response field | `answer` |
-
-Request body:
-
-```json
-{
-  "message": "{{user_message}}"
-}
-```
+Follow the [Forerunner setup guide](forerunner_setup.md) to connect WordPress to the new service and verify the test page.
 
 ## F. Admin dashboard
 
 ```text
-https://parisi-copilot-api.onrender.com/admin
+https://<new-service>.onrender.com/admin
 ```
 
 The dashboard data requests require `X-Admin-Token` when `ADMIN_TOKEN` is configured.

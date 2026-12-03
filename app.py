@@ -5,7 +5,6 @@ import os
 import re
 import secrets
 import time
-from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -62,25 +61,10 @@ MAX_HISTORY_ITEM_CHARS = MAX_MESSAGE_LENGTH
 MAX_HISTORY_TOTAL_CHARS = 4500
 MAX_CHAT_BODY_BYTES = 32768
 CHAT_PATHS = {"/chat", "/wp-chat", "/wp-chat-compatible"}
-# Requests per minute per client IP across the chat routes. 0 disables the limit
-# (useful for local regression runs); requests with a valid admin token bypass it.
-CHAT_RATE_LIMIT_PER_MINUTE = int(os.getenv("CHAT_RATE_LIMIT_PER_MINUTE", "15"))
-# Requests carrying a valid X-Chat-Token come from a trusted server-side proxy
-# (e.g. the Forerunner WordPress plugin with webhook auth), which sends every
-# visitor from one IP and throttles per visitor itself. They share one bucket
-# with this higher ceiling instead of the per-IP limit.
-CHAT_TOKEN_RATE_LIMIT_PER_MINUTE = int(os.getenv("CHAT_TOKEN_RATE_LIMIT_PER_MINUTE", "300"))
 # Output caps. A typical answer is 150-300 tokens; the caps stop runaway answers
 # from outlasting the timeout. The fallback writes longer answers.
 PRIMARY_MAX_OUTPUT_TOKENS = int(os.getenv("PRIMARY_MAX_OUTPUT_TOKENS", "600"))
 FALLBACK_MAX_OUTPUT_TOKENS = int(os.getenv("FALLBACK_MAX_OUTPUT_TOKENS", "1500"))
-# Set to true only behind a reverse proxy that appends the real client IP to
-# X-Forwarded-For (e.g. Render). TRUSTED_PROXY_HOPS is how many proxies append
-# to the header; the client IP is read that many entries from the right, because
-# entries further left are supplied by the client and can be spoofed.
-TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "false").strip().lower() == "true"
-TRUSTED_PROXY_HOPS = max(1, int(os.getenv("TRUSTED_PROXY_HOPS", "1")))
-
 if not OPENAI_API_KEY:
     raise RuntimeError("Missing OPENAI_API_KEY in .env")
 
@@ -106,60 +90,16 @@ def tokens_match(supplied: Optional[str], expected: str) -> bool:
     )
 
 
-def get_header(scope, name: bytes) -> Optional[str]:
-    values = [value.decode("latin-1") for key, value in scope.get("headers", []) if key == name]
-    return ", ".join(values) if values else None
-
-
-def get_client_ip(scope) -> str:
-    client = scope.get("client")
-    peer_ip = client[0] if client else "unknown"
-    if not TRUST_PROXY_HEADERS:
-        return peer_ip
-    forwarded_for = get_header(scope, b"x-forwarded-for")
-    if not forwarded_for:
-        return peer_ip
-    hops = [hop.strip() for hop in forwarded_for.split(",") if hop.strip()]
-    if len(hops) < TRUSTED_PROXY_HOPS:
-        return peer_ip
-    return hops[-TRUSTED_PROXY_HOPS]
-
-
-class ChatLimitsMiddleware:
-    """Basic per-process protection for the public chat routes."""
+class ChatBodyLimitMiddleware:
+    """Enforce the chat body limit before parsing JSON."""
 
     def __init__(self, app):
         self.app = app
-        self.requests = {}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in CHAT_PATHS:
             await self.app(scope, receive, send)
             return
-
-        if tokens_match(get_header(scope, b"x-chat-token"), CHAT_API_TOKEN):
-            bucket, limit = "trusted-chat-token", CHAT_TOKEN_RATE_LIMIT_PER_MINUTE
-        else:
-            bucket, limit = get_client_ip(scope), CHAT_RATE_LIMIT_PER_MINUTE
-
-        if limit > 0 and not tokens_match(get_header(scope, b"x-admin-token"), ADMIN_TOKEN):
-            now = time.monotonic()
-            # Remove idle clients as well as expired requests to bound the tracking table.
-            for key in list(self.requests):
-                if now - self.requests[key][-1] >= 60:
-                    del self.requests[key]
-            recent = self.requests.setdefault(bucket, deque())
-            while recent and now - recent[0] >= 60:
-                recent.popleft()
-            if len(recent) >= limit:
-                retry_after = max(1, int(60 - (now - recent[0]) + 1))
-                await Response(
-                    "Too many requests. Please try again later.",
-                    status_code=429,
-                    headers={"Retry-After": str(retry_after)},
-                )(scope, receive, send)
-                return
-            recent.append(now)
 
         chunks = []
         size = 0
@@ -188,7 +128,7 @@ class ChatLimitsMiddleware:
         await self.app(scope, replay, send)
 
 
-app.add_middleware(ChatLimitsMiddleware)
+app.add_middleware(ChatBodyLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -475,6 +415,10 @@ class ChatResponse(BaseModel):
     token_usage: Dict[str, Any]
     needs_human: bool
     reason: Optional[str]
+
+
+class ChatAuthError(BaseModel):
+    detail: str
 
 
 class WordPressChatResponse(BaseModel):
@@ -1074,7 +1018,9 @@ def require_admin_token(
 def require_chat_token(
     x_chat_token: Optional[str] = Header(default=None, alias="X-Chat-Token"),
 ) -> None:
-    if CHAT_API_TOKEN and not tokens_match(x_chat_token, CHAT_API_TOKEN):
+    if not CHAT_API_TOKEN:
+        raise HTTPException(status_code=503, detail="Chat authentication is not configured")
+    if not tokens_match(x_chat_token, CHAT_API_TOKEN):
         raise HTTPException(status_code=401, detail="Invalid or missing chat token")
 
 
@@ -1379,7 +1325,10 @@ def chat(req: ChatRequest) -> ChatResponse:
 @app.post(
     "/wp-chat",
     response_model=WordPressChatResponse,
-    responses={503: {"model": WordPressChatResponse, "description": "Course advisor unavailable"}},
+    responses={
+        401: {"model": ChatAuthError, "description": "Missing or incorrect chat token"},
+        503: {"model": WordPressChatResponse | ChatAuthError, "description": "Chat authentication or course advisor unavailable"},
+    },
     dependencies=[Depends(require_chat_token)],
 )
 def wordpress_chat(req: ChatRequest, response: Response) -> WordPressChatResponse:
@@ -1398,7 +1347,10 @@ def wordpress_chat(req: ChatRequest, response: Response) -> WordPressChatRespons
 @app.post(
     "/wp-chat-compatible",
     response_model=CompatibleChatResponse,
-    responses={503: {"model": CompatibleChatResponse, "description": "Course advisor unavailable"}},
+    responses={
+        401: {"model": ChatAuthError, "description": "Missing or incorrect chat token"},
+        503: {"model": CompatibleChatResponse | ChatAuthError, "description": "Chat authentication or course advisor unavailable"},
+    },
     dependencies=[Depends(require_chat_token)],
 )
 def wordpress_compatible_chat(req: CompatibleChatRequest, response: Response) -> CompatibleChatResponse:

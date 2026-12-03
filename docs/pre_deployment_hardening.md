@@ -21,17 +21,11 @@ commits at the bottom of each section.
 
 | Change | Why | Where | Commit |
 |---|---|---|---|
-| Messages limited to 1,500 characters, request bodies to 32 KiB | Stops oversized prompts that cost tokens and slow answers | `ChatRequest`, `CompatibleChatRequest`, `ChatLimitsMiddleware` in `app.py` | `5ca8bf2` |
-| Per-IP rate limit on chat routes (15/min, HTTP 429 + `Retry-After`) | Basic abuse protection | `ChatLimitsMiddleware` | `5ca8bf2` |
-| Client IP read from the rightmost `X-Forwarded-For` hop when `TRUST_PROXY_HEADERS=true` | Behind Render's proxy every visitor otherwise shared one IP, so the limit would have been site-wide; the rightmost hop can't be spoofed | `get_client_ip` | `59530ea` |
-| Limit configurable (`CHAT_RATE_LIMIT_PER_MINUTE`, `0` disables); valid admin token bypasses it | Regression suite (107 questions) would otherwise hit 429 | `ChatLimitsMiddleware` | `59530ea` |
-| Valid `X-Chat-Token` requests share one bucket of 300/min (`CHAT_TOKEN_RATE_LIMIT_PER_MINUTE`) | Forerunner's server-side proxy sends all visitors from one IP | `ChatLimitsMiddleware` | `59530ea` |
+| Messages limited to 1,500 characters, request bodies to 32 KiB | Stops oversized prompts that cost tokens and slow answers | `ChatRequest`, `CompatibleChatRequest`, `ChatBodyLimitMiddleware` in `app.py` | `5ca8bf2` |
 | Output capped: 600 tokens (primary), 1,500 (fallback); capped answers trimmed to last full sentence; empty answer counts as a model failure and triggers the fallback | A long answer could outlast the timeout on both models | `call_openai_model` | `59530ea` |
 
-> **Planned:** the in-app rate limiting (per-IP and token buckets, proxy-IP
-> handling, admin bypass) will be removed in the Chat API token task. Forerunner
-> rate-limits each visitor itself, and a required token blocks direct callers.
-> The body and message limits stay.
+The WordPress routes require a shared chat token by default. Forerunner's
+server-side webhook proxy handles per-visitor and per-IP limits.
 
 ## 2. Model calls
 
@@ -99,9 +93,6 @@ owner asking for a course recommendation.
 | Variable | Default | Notes |
 |---|---|---|
 | `LOG_MESSAGE_CONTENT` | `false` | Opt in to logging visitor content |
-| `CHAT_RATE_LIMIT_PER_MINUTE` | `15` | To be removed (see §1) |
-| `CHAT_TOKEN_RATE_LIMIT_PER_MINUTE` | `300` | To be removed (see §1) |
-| `TRUST_PROXY_HEADERS` / `TRUSTED_PROXY_HOPS` | `false` / `1` | To be removed (see §1) |
 | `PRIMARY_MAX_OUTPUT_TOKENS` / `FALLBACK_MAX_OUTPUT_TOKENS` | `600` / `1500` | |
 | `timeout_seconds` (settings) | `20` | Existing saved settings may override this default |
 
@@ -173,7 +164,6 @@ After deploying, run the live regression suite:
 
 ## Open follow-ups (tracked as GitHub issues)
 
-- **Chat API token:** require `CHAT_API_TOKEN` (fail closed), configure Forerunner
-  API-key auth with `X-Chat-Token`, remove the in-app rate limiting
+- **Production chat setup:** set the shared token on the new Render service and in Forerunner, then verify a reply on the test page.
 - **Admin token:** fail closed when `ADMIN_TOKEN` is unset
 - **Postgres:** move logs and settings off Render's ephemeral disk
