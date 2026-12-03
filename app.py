@@ -43,7 +43,6 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
 ALLOW_UNAUTHENTICATED_ADMIN = (
     os.getenv("ALLOW_UNAUTHENTICATED_ADMIN", "").strip().lower() == "true"
-    and os.getenv("RENDER") != "true"
 )
 CHAT_API_TOKEN = os.getenv("CHAT_API_TOKEN", "").strip()
 allowed_origins_value = os.getenv("CHAT_ALLOWED_ORIGINS", "").strip()

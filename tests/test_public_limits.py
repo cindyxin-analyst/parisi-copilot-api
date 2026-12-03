@@ -173,6 +173,7 @@ class ChatRouteAccessTests(unittest.TestCase):
             ("", True, None, 200),
             ("secret", False, None, 401),
             ("secret", False, "wrong", 401),
+            ("secret", False, "", 401),
             ("secret", True, None, 401),
             ("secret", False, "secret", 200),
         ]
@@ -186,7 +187,7 @@ class ChatRouteAccessTests(unittest.TestCase):
                 patch.object(app, "get_error_logs", return_value=[]),
                 patch.object(app, "process_chat_message", return_value=sample_result()) as chat,
             ):
-                headers = {"X-Admin-Token": supplied} if supplied else {}
+                headers = {"X-Admin-Token": supplied} if supplied is not None else {}
                 for method, path, body in routes:
                     with self.subTest(path=path, method=method, token=token, override=override, supplied=supplied):
                         response = self.client.request(method, path, json=body, headers=headers)

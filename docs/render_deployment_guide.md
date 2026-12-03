@@ -41,7 +41,7 @@ FALLBACK_MAX_OUTPUT_TOKENS=1500
 Run the generator twice to create two independent secrets. Save both in your password manager.
 
 ```sh
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 | Render Environment setting | Who uses the same value |
@@ -94,7 +94,7 @@ Follow the [Forerunner setup guide](forerunner_setup.md) to connect WordPress to
 https://<new-service>.onrender.com/admin
 ```
 
-Paste the admin secret into **Admin token**, click **Apply**, and confirm settings and telemetry load. Refreshing the page clears the token. The dashboard data requests require `X-Admin-Token` on Render. Without a configured `ADMIN_TOKEN`, the admin API and `/chat` return 503.
+Paste the admin secret into **Admin token**, click **Apply**, and confirm settings and telemetry load. Refreshing the page clears the token. The dashboard data requests require `X-Admin-Token`. Without a configured `ADMIN_TOKEN`, the admin API and `/chat` return 503.
 
 ## G. Notes
 

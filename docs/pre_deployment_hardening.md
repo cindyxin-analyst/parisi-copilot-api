@@ -147,9 +147,9 @@ without calling a model.
 
 ## 10. Admin token enforcement
 
-Previously, omitting `ADMIN_TOKEN` opened the settings API and exposed diagnostic data. On Render, the API now returns HTTP 503 when the token is unset or blank. This protects model settings (read and write), telemetry, error logs, and the diagnostic `POST /chat` route. Startup logs warn when the token is missing and identify whether access is disabled or the local override is active.
+Previously, omitting `ADMIN_TOKEN` opened the settings API and exposed diagnostic data. The API now returns HTTP 503 when the token is unset or blank. This protects model settings (read and write), telemetry, error logs, and the diagnostic `POST /chat` route. Startup logs warn when the token is missing and identify whether access is disabled or the local override is active.
 
-Local route tests cover all five endpoints. With a configured token, a missing or incorrect `X-Admin-Token` returns 401 and the correct token allows the request (200 for the test inputs). For local development, `ALLOW_UNAUTHENTICATED_ADMIN=true` opens access only when the token is empty. Render ignores the override. The dashboard token entry was also verified manually on a local server.
+Local route tests cover all five endpoints. With a configured token, a missing or incorrect `X-Admin-Token` returns 401 and the correct token allows the request (200 for the test inputs). For local development, `ALLOW_UNAUTHENTICATED_ADMIN=true` opens access only when the token is empty; it must never be set in production. The dashboard token entry was also verified manually on a local server.
 
 ---
 

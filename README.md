@@ -224,7 +224,7 @@ CHAT_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:8000,https://anatomy
 
 CHAT_API_TOKEN=
 ADMIN_TOKEN=
-# Local development only. Ignored on Render.
+# Local development only. Never set this in production.
 ALLOW_UNAUTHENTICATED_ADMIN=false
 ```
 
@@ -540,15 +540,15 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/errors?limit=50" -Headers @{
 
 ## 13. Admin Token
 
-If `ADMIN_TOKEN` is set in `.env`, admin API requests require this header:
+Admin API requests and `/chat` require this header:
 
 ```http
 X-Admin-Token: your_token_here
 ```
 
-Generate a separate admin secret with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Save it in your password manager and set `ADMIN_TOKEN` in the Render service’s **Environment** settings, then redeploy. Open `/admin`, paste the value into **Admin token**, and click **Apply**.
+Generate a separate admin secret with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. Save it in your password manager and set `ADMIN_TOKEN` in the Render service’s **Environment** settings, then redeploy. Open `/admin`, paste the value into **Admin token**, and click **Apply**.
 
-With an empty or missing token, the admin API and `/chat` return 503. For local development, leave `ADMIN_TOKEN` empty, set `ALLOW_UNAUTHENTICATED_ADMIN=true` in your local `.env`, and restart the server. A configured token always takes precedence. Render ignores the local override.
+With an empty or missing token, the admin API and `/chat` return 503. For local development, leave `ADMIN_TOKEN` empty, set `ALLOW_UNAUTHENTICATED_ADMIN=true` in your local `.env`, and restart the server. A configured token always takes precedence. Never set the override in production.
 
 ---
 
