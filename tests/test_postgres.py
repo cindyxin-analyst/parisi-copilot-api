@@ -71,12 +71,14 @@ class PersistenceTests(unittest.TestCase):
              patch.object(app, "call_openai_model",
                           return_value={"answer": "An answer.", "usage": None, "latency_ms": 1}) as call, \
              TestClient(app.app, headers=headers) as client:
-            client.get("/health")  # caches the saved settings
+            saved = {**storage.DEFAULT_SETTINGS, "primary_model": "dashboard-model"}
+            storage.save_settings(saved)
             with patch.object(storage, "connection", side_effect=down), self.assertLogs(app.logger):
                 response = client.post("/wp-chat", json={"message": "What is AOS Online?"})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["answer"], "An answer.")
-                self.assertEqual(call.call_args.args[0], "seed-model")
+                self.assertEqual(call.call_args.args[0], "dashboard-model")
+                self.assertEqual(client.get("/admin/settings").status_code, 503)
                 health = client.get("/health")
                 self.assertEqual(health.status_code, 200)
                 self.assertEqual(health.json()["database"], "unavailable")

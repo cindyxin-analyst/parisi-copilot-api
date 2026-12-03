@@ -76,7 +76,7 @@ Both WordPress endpoints return HTTP 503 when the model needs the course brief a
   - Model Settings
   - Usage Telemetry
   - Fallback Usage
-  - Error Logs
+  - Recent chat requests
 
 ### Automatic Fallback
 
@@ -87,9 +87,9 @@ The user does not manually select the fallback model.
 ### Logging
 
 The system records operational metrics in PostgreSQL for dashboard reporting.
-Visitor questions, answers, and error details are omitted by default. Set
-`LOG_MESSAGE_CONTENT=true` explicitly to include them in new records. Existing
-logs are not removed by this setting.
+Each completed turn records its status, model usage, latency and available provider error details. Set `LOG_MESSAGE_CONTENT=true` to also record questions and answers for new turns. Clients can send an optional `conversation_id` (or Forerunner’s `conversationId`) to group turns. Clients still supply prior messages through `history` for model context.
+
+PostgreSQL must be reachable at startup. If a request log write fails later, the visitor still receives the answer. That turn will be missing from dashboard history and telemetry.
 
 Chat messages are limited to 1,500 characters and request bodies to 32 KiB.
 Answers are capped at `PRIMARY_MAX_OUTPUT_TOKENS` (default 600) and
@@ -120,7 +120,7 @@ from:
 fallback_model_callable_id
 ```
 
-Recommended configuration:
+On first startup, the API seeds the settings row from these environment values or their built-in defaults. Later startups use the saved dashboard settings.
 
 ```env
 PRIMARY_MODEL=gpt-4o-mini
@@ -484,12 +484,13 @@ Fallback rate: 4.2%
 Main reasons: timeout, rate_limit, api_unavailable
 ```
 
-### D. Error Logs
+### D. Recent chat requests
 
 Displays recent logs with:
 
 - timestamp
-- user question
+- conversation ID, when supplied
+- question and answer, when recording is enabled
 - primary model
 - fallback model
 - used model
@@ -521,7 +522,7 @@ PowerShell:
 Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/telemetry" -Headers @{"X-Admin-Token"=$env:ADMIN_TOKEN}
 ```
 
-### Error Logs
+### Recent chat requests
 
 ```http
 GET /admin/errors?limit=50
@@ -739,7 +740,7 @@ Admin dashboard
 PostgreSQL request logging
 Token usage telemetry
 Fallback usage tracking
-Error logs
+Recent chat requests
 Health check
 Basic CORS support
 Chat and admin token authentication

@@ -102,6 +102,7 @@ def database_session():
                 ON chat_requests (timestamp DESC, id DESC)
             """)
         _pool = pool
+        read_settings()
         yield
     finally:
         _pool = None
@@ -109,43 +110,39 @@ def database_session():
         pool.close()
 
 
-def connection():
+def connection(timeout: float = DATABASE_TIMEOUT_SECONDS):
     if _pool is None:
         raise RuntimeError("Database pool has not started")
-    return _pool.connection()
+    return _pool.connection(timeout=timeout)
 
 
-def load_settings() -> dict:
-    """Return the saved settings, with defaults for any key the saved row lacks.
-
-    If the database cannot be read, return the last settings read from it (or the
-    startup settings) so visitor chat keeps working through a database outage.
-    """
+def read_settings(timeout: float = DATABASE_TIMEOUT_SECONDS) -> dict:
     global _last_settings
-    try:
-        with connection() as conn:
-            row = conn.execute("SELECT values_json FROM settings WHERE id = 1").fetchone()
-    except psycopg.Error as exc:
-        logger.warning("Could not read settings from the database; using the last known settings: %s", exc)
-        return dict(_last_settings or initial_settings())
+    with connection(timeout) as conn:
+        row = conn.execute("SELECT values_json FROM settings WHERE id = 1").fetchone()
     _last_settings = {**DEFAULT_SETTINGS, **row["values_json"]}
     return dict(_last_settings)
 
 
+def cached_settings() -> dict:
+    return dict(_last_settings or initial_settings())
+
+
+def load_settings() -> dict:
+    try:
+        return read_settings()
+    except psycopg.OperationalError as exc:
+        logger.warning("Using cached chat settings after database connection failure: %s", exc)
+        return cached_settings()
+
+
 def save_settings(settings: dict) -> dict:
+    global _last_settings
     values = {key: settings[key] for key in DEFAULT_SETTINGS}
     with connection() as conn:
         conn.execute("UPDATE settings SET values_json = %s WHERE id = 1", (Jsonb(values),))
+    _last_settings = dict(values)
     return values
-
-
-def database_available() -> bool:
-    try:
-        with connection() as conn:
-            conn.execute("SELECT 1")
-    except psycopg.Error:
-        return False
-    return True
 
 
 def write_chat_request(record: dict) -> None:

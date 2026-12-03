@@ -2,7 +2,7 @@
 
 Branches: `bounded-usage` (merged in #10, §1–7), `remember-conversation`
 (merged in #12, §8), and `fix/knowledge-validation-and-chat-503` (merged in #13, §9).
-Section 10 records the locally verified changes on `admin-token`.
+Sections 10 and 11 cover admin authentication and PostgreSQL persistence.
 Updated as work lands; one entry per change, newest
 commits at the bottom of each section.
 
@@ -151,6 +151,14 @@ Previously, omitting `ADMIN_TOKEN` opened the settings API and exposed diagnosti
 
 Local route tests cover all five endpoints. With a configured token, a missing or incorrect `X-Admin-Token` returns 401 and the correct token allows the request (200 for the test inputs). For local development, `ALLOW_UNAUTHENTICATED_ADMIN=true` opens access only when the token is empty; it must never be set in production. The dashboard token entry was also verified manually on a local server.
 
+## 11. PostgreSQL persistence
+
+The `postgres` branch replaces the settings file, SQLite request history and JSONL writer with two PostgreSQL tables. The rollout starts with empty request history. Startup seeds the single settings row once. Dashboard edits survive restarts and redeploys.
+
+Each chat turn contributes one request record. UTC date ranges drive daily and monthly totals. The dashboard can display a conversation ID and, when `LOG_MESSAGE_CONTENT=true`, the recorded question and answer. The ID groups records for review. The client still supplies model context.
+
+Startup requires PostgreSQL. After startup, a connection outage lets chat use the worker’s last known settings. Failed request writes leave a gap in telemetry. Admin data endpoints return 503, while `/health` reports `database: unavailable` and returns 200 if the course brief is healthy.
+
 ---
 
 ## How to verify
@@ -159,7 +167,7 @@ Local route tests cover all five endpoints. With a configured token, a missing o
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Tests no longer make real OpenAI calls, though `app.py` still needs
+Database tests create and remove disposable databases on local PostgreSQL. The test role needs database creation privileges. Tests use mocked model calls, though `app.py` still needs
 `OPENAI_API_KEY` set and a readable, nonblank UTF-8 course brief to import. Live checks done during development (local
 server, real API):
 - `/wp-chat` answers with `gpt-4o-mini`; `gpt-5.4-nano` answers through the same code path
@@ -173,4 +181,4 @@ After deploying, run the live regression suite:
 
 - **Production chat setup.** Set `CHAT_API_TOKEN` on Render and in Forerunner’s API Key Header settings. Verify a course answer on the WordPress test page.
 - **Production admin handoff.** Set a separate `ADMIN_TOKEN` on Render, share it with the client through a password manager, and verify that applying it at `/admin` loads settings and telemetry. [Render deployment guide](render_deployment_guide.md)
-- **Postgres:** move logs and settings off Render's ephemeral disk
+- **Production PostgreSQL setup.** Provision Render Postgres, set the web service’s `DATABASE_URL` to its internal URL, and verify a dashboard edit and request record survive a redeploy.

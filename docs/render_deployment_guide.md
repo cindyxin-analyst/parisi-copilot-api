@@ -40,7 +40,7 @@ PRIMARY_MAX_OUTPUT_TOKENS=600
 FALLBACK_MAX_OUTPUT_TOKENS=1500
 ```
 
-Create a paid Render Postgres instance in the same region as the web service. The 0.1 CPU / 256 MB instance with 1 GB and storage autoscaling is a starting size for this service. Set `DATABASE_URL` on the web service to the database's internal connection URL. Before the first deploy, export any existing SQLite history, JSONL logs and live dashboard settings you need from the running instance. New PostgreSQL tables start empty. Set the model, timeout and fallback environment values to the desired initial settings. Subsequent deploys keep dashboard edits.
+Create a paid Render Postgres instance in the same region as the web service. The 0.1 CPU / 256 MB instance with 1 GB and storage autoscaling is a starting size for this service. Set `DATABASE_URL` on the web service to the database's internal connection URL. The first deployment starts with empty request history. Set the model, timeout and fallback environment values to the desired initial settings. Subsequent deploys keep dashboard edits.
 
 Run the generator twice to create two independent secrets. Save both in your password manager.
 

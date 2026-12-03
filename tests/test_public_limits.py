@@ -156,8 +156,8 @@ class ChatRouteAccessTests(unittest.TestCase):
             with (
                 patch.object(app, "ADMIN_TOKEN", token),
                 patch.object(app, "ALLOW_UNAUTHENTICATED_ADMIN", override),
-                patch.object(app, "load_settings", return_value=settings),
-                patch.object(app, "save_settings") as save,
+                patch.object(app, "read_settings", return_value=settings),
+                patch.object(app, "save_settings", return_value=settings) as save,
                 patch.object(app, "get_telemetry", return_value={}),
                 patch.object(app, "get_error_logs", return_value=[]),
                 patch.object(app, "process_chat_message", return_value=sample_result()) as chat,

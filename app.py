@@ -25,7 +25,8 @@ from openai import (
 )
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 from storage import (
-    database_available,
+    cached_settings,
+    read_settings,
     database_session,
     load_settings,
     get_error_logs,
@@ -90,8 +91,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Parisi Copilot 1 API - Primary + Fallback", lifespan=lifespan)
 
 
-@app.exception_handler(psycopg.Error)
-def database_unavailable(request: Request, exc: psycopg.Error) -> JSONResponse:
+@app.exception_handler(psycopg.OperationalError)
+def database_unavailable(request: Request, exc: psycopg.OperationalError) -> JSONResponse:
     # Visitor chat does not reach this: it falls back to the last known settings
     # and its logging failures are caught. Admin routes need the database.
     logger.error("Database error on %s: %s", request.url.path, exc)
@@ -1075,14 +1076,16 @@ def health() -> Dict[str, Any]:
         load_parisi_knowledge()
     except KnowledgeFileError as exc:
         raise HTTPException(status_code=503, detail="Course information unavailable") from exc
-    settings = load_settings()
-    # A database outage does not fail the check: chat keeps answering with the
-    # last known settings, and a failing check would make Render restart the
-    # service, which cannot start while the database is down.
+    try:
+        settings = read_settings(timeout=1)
+        database = "ok"
+    except psycopg.OperationalError:
+        settings = cached_settings()
+        database = "unavailable"
     return {
         "status": "ok",
         "service": "parisi-copilot-api",
-        "database": "ok" if database_available() else "unavailable",
+        "database": database,
         "primary_model": settings["primary_model"],
         "fallback_model": settings["fallback_model"],
         "fallback_model_callable_id": settings["fallback_model_callable_id"],
@@ -1108,7 +1111,7 @@ def admin_page() -> Response:
 
 @app.get("/admin/settings", dependencies=[Depends(require_admin_token)])
 def admin_get_settings() -> Dict[str, Any]:
-    return load_settings()
+    return read_settings()
 
 
 @app.post("/admin/settings", dependencies=[Depends(require_admin_token)])
@@ -1128,7 +1131,7 @@ def admin_save_settings(settings: AdminSettings) -> Dict[str, Any]:
         raise HTTPException(
             status_code=422, detail="Timeout must be between 1 and 300 seconds"
         )
-    save_settings(
+    effective_settings = save_settings(
         {
             **settings.model_dump(),
             "primary_model": primary_model,
@@ -1136,7 +1139,6 @@ def admin_save_settings(settings: AdminSettings) -> Dict[str, Any]:
             "fallback_model_callable_id": fallback_model_callable_id,
         }
     )
-    effective_settings = load_settings()
     logger.info("Effective saved admin settings: %s", effective_settings)
     return effective_settings
 
