@@ -152,7 +152,6 @@ class ChatRouteAccessTests(unittest.TestCase):
         self.client = TestClient(app.app)
 
     @patch.object(app, "ADMIN_TOKEN", "secret-admin")
-    @patch.object(app, "CHAT_API_TOKEN", "")
     def test_full_chat_route_requires_admin_token(self):
         response = self.client.post("/chat", json={"message": ""})
         self.assertEqual(response.status_code, 401)

@@ -250,7 +250,7 @@ Keep this terminal window open while testing.
 
 ### Local Chatbot Demo
 
-Open `index.html` in the browser and enter the development token from your local `.env` for the displayed API host.
+Open `index.html` in the browser and paste the `CHAT_API_TOKEN` value from your local `.env` into the **Development token** field. The field shows the API host the token will be sent to. A wrong or empty token returns HTTP 401. The page does not save the token, so paste it again after each reload.
 
 ### Admin Dashboard
 
