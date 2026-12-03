@@ -1,7 +1,5 @@
-import json
-import tempfile
 import unittest
-from pathlib import Path
+from uuid import uuid4
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -9,11 +7,15 @@ from pydantic import ValidationError
 
 import app
 import storage
+from tests.database import temporary_database
 
 MODEL_REPLY = {"answer": "It costs $899.", "usage": None, "latency_ms": 1}
 
 
 class ChatHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(app, "load_settings", return_value=storage.DEFAULT_SETTINGS))
+
     def test_history_reaches_primary_and_fallback(self):
         history = [
             app.HistoryMessage(role="user", content="What is AOS Live?"),
@@ -42,6 +44,16 @@ class ChatHistoryTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             app.ChatRequest(message="Hi", history=[{"role": "user", "content": "x" * 3001}])
 
+    def test_unusual_conversation_ids_are_dropped_not_rejected(self):
+        for value, expected in (
+            ("conv_1796240000000_abcd12345", "conv_1796240000000_abcd12345"),
+            ("session.1:2", "session.1:2"),
+            (12345, "12345"),
+            ("", None), ("x" * 129, None), ("has space", None), (True, None), ({"id": 1}, None),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(app.ChatRequest(message="Hi", conversationId=value).conversation_id, expected)
+                self.assertEqual(app.CompatibleChatRequest(query="Hi", conversation_id=value).conversation_id, expected)
 
     def test_blocked_history_is_dropped_not_sent(self):
         history = [
@@ -87,28 +99,23 @@ class ChatHistoryTests(unittest.TestCase):
 
     def test_history_count_and_hash_are_logged(self):
         history = [app.HistoryMessage(role="user", content="What is AOS Live?")]
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            with patch.object(storage, "DATABASE_FILE", path / "logs.db"), \
-                 patch.object(app, "CHAT_LOG_FILE", str(path / "logs.jsonl")), \
-                 patch.object(app, "call_openai_model", return_value=MODEL_REPLY):
-                storage.initialize_database()
-                with patch.object(app, "LOG_MESSAGE_CONTENT", True):
-                    app.process_chat_message("How much?", "wp-chat", history)
-                logged = json.loads((path / "logs.jsonl").read_text())
+        with temporary_database(), storage.database_session(), \
+             patch.object(app, "call_openai_model", return_value=MODEL_REPLY):
+            conversation = str(uuid4())
+            for enabled in (True, False):
+                with patch.object(app, "LOG_MESSAGE_CONTENT", enabled):
+                    app.process_chat_message("How much?", "wp-chat", history, conversation)
                 row = storage.get_error_logs(1)[0]
-                self.assertEqual(logged["history_count"], 1)
-                self.assertEqual(len(logged["history_sha256"]), 64)
+                self.assertEqual(row["conversation_id"], conversation)
                 self.assertEqual(row["history_count"], 1)
-                self.assertEqual(row["history_sha256"], logged["history_sha256"])
-
-                with patch.object(app, "LOG_MESSAGE_CONTENT", False):
-                    app.process_chat_message("How much?", "wp-chat", history)
-                logged = json.loads((path / "logs.jsonl").read_text().splitlines()[-1])
-                row = storage.get_error_logs(1)[0]
-                self.assertEqual(logged["history_count"], 1)
-                self.assertIsNone(logged["history_sha256"])
-                self.assertIsNone(row["history_sha256"])
+                if enabled:
+                    self.assertEqual(len(row["history_sha256"]), 64)
+                    self.assertEqual(row["answer"], MODEL_REPLY["answer"])
+                    self.assertEqual(row["user_question"], "How much?")
+                else:
+                    self.assertIsNone(row["history_sha256"])
+                    self.assertIsNone(row["user_question"])
+                    self.assertIsNone(row["answer"])
 
 
 if __name__ == "__main__":

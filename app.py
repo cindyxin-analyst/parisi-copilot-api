@@ -10,10 +10,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 
+import psycopg
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from openai import (
     APIConnectionError,
     APIError,
@@ -22,15 +23,16 @@ from openai import (
     OpenAI,
     RateLimitError,
 )
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 from storage import (
-    initialize_database,
+    cached_settings,
+    read_settings,
+    database_session,
     load_settings,
-    ensure_settings_file,
     get_error_logs,
     get_telemetry,
     save_settings,
-    write_sqlite_log,
+    write_chat_request,
 )
 
 
@@ -55,7 +57,6 @@ KNOWLEDGE_FILE = os.getenv(
     "KNOWLEDGE_FILE",
     "knowledge/Parisi_Copilot1_Approved_Knowledge_v1.txt",
 )
-CHAT_LOG_FILE = os.getenv("CHAT_LOG_FILE", "logs/chat_logs.jsonl")
 LOG_MESSAGE_CONTENT = os.getenv("LOG_MESSAGE_CONTENT", "false").lower() == "true"
 MAX_MESSAGE_LENGTH = 1500
 # Client-supplied history is trimmed before it reaches the model, so a request
@@ -74,9 +75,6 @@ if not OPENAI_API_KEY:
 # Allow one SDK retry before trying the fallback model.
 client = OpenAI(api_key=OPENAI_API_KEY, max_retries=1)
 
-ensure_settings_file()
-initialize_database()
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -86,10 +84,19 @@ async def lifespan(app: FastAPI):
         else:
             logger.warning("ADMIN_TOKEN is unset. Admin API requests and /chat will return 503.")
     load_parisi_knowledge()
-    yield
+    with database_session():
+        yield
 
 
 app = FastAPI(title="Parisi Copilot 1 API - Primary + Fallback", lifespan=lifespan)
+
+
+@app.exception_handler(psycopg.OperationalError)
+def database_unavailable(request: Request, exc: psycopg.OperationalError) -> JSONResponse:
+    # Visitor chat does not reach this: it falls back to the last known settings
+    # and its logging failures are caught. Admin routes need the database.
+    logger.error("Database error on %s: %s", request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
 
 
 def tokens_match(supplied: Optional[str], expected: str) -> bool:
@@ -374,12 +381,31 @@ class HistoryMessage(BaseModel):
     content: str = Field(min_length=1, max_length=3000)
 
 
-class ChatRequest(BaseModel):
+CONVERSATION_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
+
+class ChatConversation(BaseModel):
+    conversation_id: Optional[str] = Field(
+        default=None, validation_alias=AliasChoices("conversation_id", "conversationId"),
+    )
+
+    @field_validator("conversation_id", mode="before")
+    @classmethod
+    def drop_unusable_conversation_id(cls, value: Any) -> Optional[str]:
+        # The ID is only logged, so an unusual one is dropped, never rejected.
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)
+        if isinstance(value, str) and CONVERSATION_ID_PATTERN.fullmatch(value):
+            return value
+        return None
+
+
+class ChatRequest(ChatConversation):
     message: str = Field(max_length=MAX_MESSAGE_LENGTH)
     history: list[HistoryMessage] = Field(default_factory=list, max_length=6)
 
 
-class CompatibleChatRequest(BaseModel):
+class CompatibleChatRequest(ChatConversation):
     message: Optional[str] = Field(default=None, max_length=MAX_MESSAGE_LENGTH)
     query: Optional[str] = Field(default=None, max_length=MAX_MESSAGE_LENGTH)
     text: Optional[str] = Field(default=None, max_length=MAX_MESSAGE_LENGTH)
@@ -973,18 +999,6 @@ def call_openai_model(
     }
 
 
-def ensure_log_dir() -> None:
-    log_path = Path(CHAT_LOG_FILE)
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-
-
-def write_chat_log(record: Dict[str, Any]) -> None:
-    ensure_log_dir()
-
-    with open(CHAT_LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
-
-
 def persist_chat_log(
     result: ChatResponse,
     user_question: str,
@@ -996,24 +1010,24 @@ def persist_chat_log(
     record.update(history_fields or history_log_fields(None))
     record["timestamp"] = datetime.now(timezone.utc).isoformat()
     record["user_question"] = user_question
-    record["user_message"] = user_question
     record["final_status"] = final_status
     record["route"] = route
     if not LOG_MESSAGE_CONTENT:
         # error_message is kept: it is OpenAI's error text, not visitor content,
         # and it is the only clue to why the primary model failed.
-        record.pop("answer", None)
-        record.pop("user_message", None)
-        record["user_question"] = ""
+        record["answer"] = None
+        record["user_question"] = None
         # A hash of short visitor text can be confirmed by guessing it.
         record["history_sha256"] = None
     # The answer is already generated (and paid for); a logging failure must
     # not turn it into a 500 for the visitor.
-    for label, writer in (("JSONL", write_chat_log), ("SQLite", write_sqlite_log)):
-        try:
-            writer(record)
-        except Exception:
-            logger.exception("Failed to write %s chat log", label)
+    try:
+        write_chat_request(record)
+    except Exception:
+        logger.exception("Failed to persist chat request")
+    if record.get("error_type"):
+        logger.warning("Chat request route=%s status=%s error_type=%s", route, final_status, record["error_type"])
+
 
 
 def require_admin_token(
@@ -1062,10 +1076,16 @@ def health() -> Dict[str, Any]:
         load_parisi_knowledge()
     except KnowledgeFileError as exc:
         raise HTTPException(status_code=503, detail="Course information unavailable") from exc
-    settings = load_settings()
+    try:
+        settings = read_settings(timeout=1)
+        database = "ok"
+    except psycopg.OperationalError:
+        settings = cached_settings()
+        database = "unavailable"
     return {
         "status": "ok",
         "service": "parisi-copilot-api",
+        "database": database,
         "primary_model": settings["primary_model"],
         "fallback_model": settings["fallback_model"],
         "fallback_model_callable_id": settings["fallback_model_callable_id"],
@@ -1091,7 +1111,7 @@ def admin_page() -> Response:
 
 @app.get("/admin/settings", dependencies=[Depends(require_admin_token)])
 def admin_get_settings() -> Dict[str, Any]:
-    return load_settings()
+    return read_settings()
 
 
 @app.post("/admin/settings", dependencies=[Depends(require_admin_token)])
@@ -1111,7 +1131,7 @@ def admin_save_settings(settings: AdminSettings) -> Dict[str, Any]:
         raise HTTPException(
             status_code=422, detail="Timeout must be between 1 and 300 seconds"
         )
-    save_settings(
+    effective_settings = save_settings(
         {
             **settings.model_dump(),
             "primary_model": primary_model,
@@ -1119,7 +1139,6 @@ def admin_save_settings(settings: AdminSettings) -> Dict[str, Any]:
             "fallback_model_callable_id": fallback_model_callable_id,
         }
     )
-    effective_settings = load_settings()
     logger.info("Effective saved admin settings: %s", effective_settings)
     return effective_settings
 
@@ -1134,7 +1153,12 @@ def admin_errors(limit: int = Query(default=50, ge=1, le=500)) -> Dict[str, Any]
     return {"errors": get_error_logs(limit)}
 
 
-def process_chat_message(message: str, route: str, history: Optional[list[HistoryMessage]] = None) -> ChatResponse:
+def process_chat_message(
+    message: str,
+    route: str,
+    history: Optional[list[HistoryMessage]] = None,
+    conversation_id: Optional[str] = None,
+) -> ChatResponse:
     total_start = time.perf_counter()
     user_message = message.strip()
     settings = load_settings()
@@ -1145,6 +1169,7 @@ def process_chat_message(message: str, route: str, history: Optional[list[Histor
     # Hash what the client sent, so a logged answer can be matched to the
     # exact history behind it without storing that history.
     log_fields = history_log_fields(history)
+    log_fields["conversation_id"] = conversation_id
     history, history_dropped_reason = prepare_history(history)
     log_fields["history_sent"] = len(history)
     log_fields["history_dropped_reason"] = history_dropped_reason
@@ -1331,7 +1356,7 @@ def process_chat_message(message: str, route: str, history: Optional[list[Histor
     include_in_schema=False,
 )
 def chat(req: ChatRequest) -> ChatResponse:
-    return process_chat_message(req.message, "chat", req.history)
+    return process_chat_message(req.message, "chat", req.history, req.conversation_id)
 
 
 @app.post(
@@ -1344,7 +1369,7 @@ def chat(req: ChatRequest) -> ChatResponse:
     dependencies=[Depends(require_chat_token)],
 )
 def wordpress_chat(req: ChatRequest, response: Response) -> WordPressChatResponse:
-    result = process_chat_message(req.message, "wp-chat", req.history)
+    result = process_chat_message(req.message, "wp-chat", req.history, req.conversation_id)
     if result.reason == "api_error":
         response.status_code = 503
     return WordPressChatResponse(
@@ -1366,7 +1391,7 @@ def wordpress_chat(req: ChatRequest, response: Response) -> WordPressChatRespons
     dependencies=[Depends(require_chat_token)],
 )
 def wordpress_compatible_chat(req: CompatibleChatRequest, response: Response) -> CompatibleChatResponse:
-    result = process_chat_message(req.get_message(), "wp-chat-compatible", req.history)
+    result = process_chat_message(req.get_message(), "wp-chat-compatible", req.history, req.conversation_id)
     if result.reason == "api_error":
         response.status_code = 503
     answer = normalize_terms(result.answer)

@@ -67,6 +67,7 @@ Both WordPress endpoints return HTTP 503 when the model needs the course brief a
 - `GET /health`
 - Startup requires a readable UTF-8 `KNOWLEDGE_FILE` containing non-whitespace text.
 - After startup, this endpoint rechecks the brief on disk and returns 503 if it becomes unavailable. A healthy response includes the current model configuration. The check makes no model call.
+- `database` reports `ok` or `unavailable`. A database outage does not fail the check: chat keeps answering with the last saved settings, and admin data routes return 503 until PostgreSQL is reachable again.
 
 ### Admin Dashboard
 
@@ -75,7 +76,7 @@ Both WordPress endpoints return HTTP 503 when the model needs the course brief a
   - Model Settings
   - Usage Telemetry
   - Fallback Usage
-  - Error Logs
+  - Recent chat requests
 
 ### Automatic Fallback
 
@@ -85,10 +86,10 @@ The user does not manually select the fallback model.
 
 ### Logging
 
-The system records operational metrics in SQLite and JSONL for dashboard reporting.
-Visitor questions, answers, and error details are omitted by default. Set
-`LOG_MESSAGE_CONTENT=true` explicitly to include them in new records. Existing
-logs are not removed by this setting.
+The system records operational metrics in PostgreSQL for dashboard reporting.
+Each completed turn records its status, model usage, latency and available provider error details. Set `LOG_MESSAGE_CONTENT=true` to also record questions and answers for new turns. Clients can send an optional `conversation_id` (or Forerunner’s `conversationId`) to group turns. Clients still supply prior messages through `history` for model context.
+
+PostgreSQL must be reachable at startup. If a request log write fails later, the visitor still receives the answer. That turn will be missing from dashboard history and telemetry.
 
 Chat messages are limited to 1,500 characters and request bodies to 32 KiB.
 Answers are capped at `PRIMARY_MAX_OUTPUT_TOKENS` (default 600) and
@@ -119,7 +120,7 @@ from:
 fallback_model_callable_id
 ```
 
-Recommended configuration:
+On first startup, the API seeds the settings row from these environment values or their built-in defaults. Later startups use the saved dashboard settings.
 
 ```env
 PRIMARY_MODEL=gpt-4o-mini
@@ -140,6 +141,7 @@ Expected `/health` output:
 {
   "status": "ok",
   "service": "parisi-copilot-api",
+  "database": "ok",
   "primary_model": "gpt-4o-mini",
   "fallback_model": "gpt-5.4-nano",
   "fallback_model_callable_id": "gpt-5.4-nano",
@@ -161,15 +163,6 @@ parisi-copilot-api/
 ├── .env
 ├── .env.example
 ├── env.sample
-│
-├── config/
-│   └── settings.json
-│
-├── data/
-│   └── copilot_logs.db
-│
-├── logs/
-│   └── chat_logs.jsonl
 │
 └── knowledge/
     └── Parisi_Copilot1_Approved_Knowledge_v1.txt
@@ -201,10 +194,14 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 ### Step 3: Install dependencies
 
 ```powershell
-pip install -U fastapi uvicorn openai python-dotenv pydantic
+pip install -r requirements.txt
 ```
 
 ### Step 4: Configure `.env`
+
+With local PostgreSQL running, create the development database once with `createdb parisi_copilot_dev`. Adjust the connection URL below if your PostgreSQL role requires a hostname, username or password. The API creates its tables on startup.
+
+Run `python -m unittest discover -s tests` from the repository root. Database tests create and remove uniquely named databases using the local PostgreSQL role. Set `TEST_POSTGRES_ADMIN_URL` if your local maintenance connection requires credentials. Tests use mocked model responses; a dummy `OPENAI_API_KEY` is sufficient.
 
 Create or update `.env`:
 
@@ -218,7 +215,7 @@ MODEL_TIMEOUT_SECONDS=20
 FALLBACK_ENABLED=true
 
 KNOWLEDGE_FILE=knowledge/Parisi_Copilot1_Approved_Knowledge_v1.txt
-CHAT_LOG_FILE=logs/chat_logs.jsonl
+DATABASE_URL=postgresql:///parisi_copilot_dev
 
 CHAT_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:8000,https://anatomyofspeed.com,https://parisischool.com
 
@@ -487,12 +484,13 @@ Fallback rate: 4.2%
 Main reasons: timeout, rate_limit, api_unavailable
 ```
 
-### D. Error Logs
+### D. Recent chat requests
 
 Displays recent logs with:
 
 - timestamp
-- user question
+- conversation ID, when supplied
+- question and answer, when recording is enabled
 - primary model
 - fallback model
 - used model
@@ -524,7 +522,7 @@ PowerShell:
 Invoke-RestMethod -Uri "http://127.0.0.1:8000/admin/telemetry" -Headers @{"X-Admin-Token"=$env:ADMIN_TOKEN}
 ```
 
-### Error Logs
+### Recent chat requests
 
 ```http
 GET /admin/errors?limit=50
@@ -643,7 +641,7 @@ The answer redirects the user to AOS Online, AOS Live (Advanced), enrollment, or
 
 ### Test 5: Forced Fallback
 
-Temporarily set the primary model to a fake model in `config/settings.json` or through the admin dashboard:
+Temporarily set the primary model to a fake model through the admin dashboard:
 
 ```json
 {
@@ -739,10 +737,10 @@ Local chatbot demo
 WordPress-friendly API endpoint
 Automatic primary/fallback model logic
 Admin dashboard
-SQLite logging
+PostgreSQL request logging
 Token usage telemetry
 Fallback usage tracking
-Error logs
+Recent chat requests
 Health check
 Basic CORS support
 Chat and admin token authentication

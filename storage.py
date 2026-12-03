@@ -1,16 +1,13 @@
-import json
+import logging
 import os
-import sqlite3
-import threading
-from contextlib import closing
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
-BASE_DIR = Path(__file__).resolve().parent
-SETTINGS_FILE = BASE_DIR / "config" / "settings.json"
-DATABASE_FILE = BASE_DIR / "data" / "copilot_logs.db"
 
 DEFAULT_SETTINGS = {
     "primary_model": "gpt-4o-mini",
@@ -20,248 +17,199 @@ DEFAULT_SETTINGS = {
     "fallback_enabled": True,
 }
 
-_settings_lock = threading.Lock()
+# Seconds a request waits for a database connection before giving up.
+DATABASE_TIMEOUT_SECONDS = 5
+
+logger = logging.getLogger("uvicorn.error")
+_pool: ConnectionPool | None = None
+# Last settings read from the database, used if a later read fails.
+_last_settings: dict | None = None
 
 
-def ensure_settings_file() -> None:
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    if not SETTINGS_FILE.exists():
-        initial_settings = dict(DEFAULT_SETTINGS)
-        environment_values = {
-            "primary_model": os.getenv("PRIMARY_MODEL"),
-            "fallback_model": os.getenv("FALLBACK_MODEL"),
-            "fallback_model_callable_id": os.getenv("FALLBACK_MODEL_CALLABLE_ID"),
-        }
-        for key, value in environment_values.items():
-            if value is not None and value.strip():
-                initial_settings[key] = value.strip()
-        if os.getenv("MODEL_TIMEOUT_SECONDS"):
-            initial_settings["timeout_seconds"] = float(
-                os.environ["MODEL_TIMEOUT_SECONDS"]
-            )
-        if os.getenv("FALLBACK_ENABLED"):
-            initial_settings["fallback_enabled"] = (
-                os.environ["FALLBACK_ENABLED"].strip().lower()
-                in {"1", "true", "yes", "on"}
-            )
-        save_settings(initial_settings)
+def initial_settings() -> dict:
+    settings = DEFAULT_SETTINGS.copy()
+    for key in ("primary_model", "fallback_model", "fallback_model_callable_id"):
+        value = os.getenv(key.upper(), "").strip()
+        if value:
+            settings[key] = value
+    if value := os.getenv("MODEL_TIMEOUT_SECONDS"):
+        settings["timeout_seconds"] = float(value)
+    if value := os.getenv("FALLBACK_ENABLED"):
+        settings["fallback_enabled"] = value.strip().lower() in {"1", "true", "yes", "on"}
+    return settings
 
 
-def load_settings() -> Dict[str, Any]:
-    ensure_settings_file()
-    with _settings_lock:
-        with SETTINGS_FILE.open("r", encoding="utf-8") as settings_file:
-            data = json.load(settings_file)
-    return {**DEFAULT_SETTINGS, **data}
-
-
-def save_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    normalized = {
-        "primary_model": settings["primary_model"],
-        "fallback_model": settings["fallback_model"],
-        "fallback_model_callable_id": settings.get(
-            "fallback_model_callable_id", settings["fallback_model"]
-        ),
-        "timeout_seconds": settings["timeout_seconds"],
-        "fallback_enabled": settings["fallback_enabled"],
-    }
-    temporary_file = SETTINGS_FILE.with_suffix(".json.tmp")
-    with _settings_lock:
-        temporary_file.write_text(
-            json.dumps(normalized, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        temporary_file.replace(SETTINGS_FILE)
-    return normalized
-
-
-def get_connection() -> sqlite3.Connection:
-    DATABASE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DATABASE_FILE, timeout=10)
-    connection.row_factory = sqlite3.Row
-    return connection
-
-
-def initialize_database() -> None:
-    with closing(get_connection()) as connection:
-        with connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS chat_logs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    timestamp TEXT NOT NULL,
-                    user_question TEXT NOT NULL,
-                    primary_model TEXT NOT NULL,
-                    fallback_model TEXT NOT NULL,
-                    used_model TEXT,
-                    primary_success INTEGER NOT NULL DEFAULT 0,
-                    fallback_triggered INTEGER NOT NULL DEFAULT 0,
-                    fallback_success INTEGER NOT NULL DEFAULT 0,
-                    error_type TEXT,
-                    error_message TEXT,
-                    final_status TEXT NOT NULL,
-                    primary_latency_ms INTEGER,
-                    fallback_latency_ms INTEGER,
-                    total_latency_ms INTEGER NOT NULL,
-                    input_tokens INTEGER,
-                    output_tokens INTEGER,
-                    total_tokens INTEGER,
-                    needs_human INTEGER NOT NULL DEFAULT 0,
-                    reason TEXT,
-                    route TEXT,
-                    history_count INTEGER NOT NULL DEFAULT 0,
-                    history_sha256 TEXT
+@contextmanager
+def database_session():
+    global _pool, _last_settings
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        raise RuntimeError("Set DATABASE_URL to the Parisi PostgreSQL database")
+    # check= tests each connection before handing it out, so connections dropped
+    # while idle (a database restart, a proxy timeout) are replaced, not used.
+    pool = ConnectionPool(url, min_size=1, max_size=4, open=False,
+                          check=ConnectionPool.check_connection,
+                          timeout=DATABASE_TIMEOUT_SECONDS,
+                          kwargs={"row_factory": dict_row, "options": "-c timezone=UTC",
+                                  "connect_timeout": DATABASE_TIMEOUT_SECONDS})
+    try:
+        pool.open(wait=True)
+        with pool.connection() as conn:
+            # Serialize first startup across concurrent application workers.
+            conn.execute("SELECT pg_advisory_xact_lock(1519926810)")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS settings (
+                    id smallint PRIMARY KEY CHECK (id = 1),
+                    values_json jsonb NOT NULL
                 )
-                """
-            )
-            columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(chat_logs)").fetchall()
-            }
-            if "route" not in columns:
-                connection.execute("ALTER TABLE chat_logs ADD COLUMN route TEXT")
-            if "history_count" not in columns:
-                connection.execute(
-                    "ALTER TABLE chat_logs ADD COLUMN history_count INTEGER NOT NULL DEFAULT 0"
+            """)
+            if not conn.execute("SELECT 1 FROM settings WHERE id = 1").fetchone():
+                conn.execute("INSERT INTO settings VALUES (1, %s)", (Jsonb(initial_settings()),))
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS chat_requests (
+                    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    timestamp timestamptz NOT NULL,
+                    conversation_id varchar(128),
+                    user_question text,
+                    answer text,
+                    primary_model text NOT NULL,
+                    fallback_model text NOT NULL,
+                    used_model text,
+                    primary_success boolean NOT NULL,
+                    fallback_triggered boolean NOT NULL,
+                    fallback_success boolean NOT NULL,
+                    error_type text,
+                    error_message text,
+                    final_status text NOT NULL,
+                    primary_latency_ms integer,
+                    fallback_latency_ms integer,
+                    total_latency_ms integer NOT NULL,
+                    input_tokens integer,
+                    output_tokens integer,
+                    total_tokens integer,
+                    token_usage jsonb NOT NULL,
+                    needs_human boolean NOT NULL,
+                    reason text,
+                    route text,
+                    history_count integer NOT NULL,
+                    history_sha256 text,
+                    history_sent integer,
+                    history_dropped_reason text
                 )
-            if "history_sha256" not in columns:
-                connection.execute("ALTER TABLE chat_logs ADD COLUMN history_sha256 TEXT")
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_chat_logs_timestamp ON chat_logs(timestamp)"
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS chat_requests_timestamp_idx
+                ON chat_requests (timestamp DESC, id DESC)
+            """)
+        _pool = pool
+        read_settings()
+        yield
+    finally:
+        _pool = None
+        _last_settings = None
+        pool.close()
+
+
+def connection(timeout: float = DATABASE_TIMEOUT_SECONDS):
+    if _pool is None:
+        raise RuntimeError("Database pool has not started")
+    return _pool.connection(timeout=timeout)
+
+
+def read_settings(timeout: float = DATABASE_TIMEOUT_SECONDS) -> dict:
+    global _last_settings
+    with connection(timeout) as conn:
+        row = conn.execute("SELECT values_json FROM settings WHERE id = 1").fetchone()
+    _last_settings = {**DEFAULT_SETTINGS, **row["values_json"]}
+    return dict(_last_settings)
+
+
+def cached_settings() -> dict:
+    return dict(_last_settings or initial_settings())
+
+
+def load_settings() -> dict:
+    try:
+        return read_settings()
+    except psycopg.OperationalError as exc:
+        logger.warning("Using cached chat settings after database connection failure: %s", exc)
+        return cached_settings()
+
+
+def save_settings(settings: dict) -> dict:
+    global _last_settings
+    values = {key: settings[key] for key in DEFAULT_SETTINGS}
+    with connection() as conn:
+        conn.execute("UPDATE settings SET values_json = %s WHERE id = 1", (Jsonb(values),))
+    _last_settings = dict(values)
+    return values
+
+
+def write_chat_request(record: dict) -> None:
+    usage = record["token_usage"]
+    with connection() as conn:
+        conn.execute("""
+            INSERT INTO chat_requests (
+                timestamp, conversation_id, user_question, answer, primary_model, fallback_model,
+                used_model, primary_success, fallback_triggered, fallback_success, error_type,
+                error_message, final_status, primary_latency_ms, fallback_latency_ms, total_latency_ms,
+                input_tokens, output_tokens, total_tokens, token_usage, needs_human, reason, route,
+                history_count, history_sha256, history_sent, history_dropped_reason
+            ) VALUES (
+                %(timestamp)s, %(conversation_id)s, %(user_question)s, %(answer)s, %(primary_model)s,
+                %(fallback_model)s, %(used_model)s, %(primary_success)s, %(fallback_triggered)s,
+                %(fallback_success)s, %(error_type)s, %(error_message)s, %(final_status)s,
+                %(primary_latency_ms)s, %(fallback_latency_ms)s, %(total_latency_ms)s,
+                %(input_tokens)s, %(output_tokens)s, %(total_tokens)s, %(token_usage)s, %(needs_human)s,
+                %(reason)s, %(route)s, %(history_count)s, %(history_sha256)s, %(history_sent)s,
+                %(history_dropped_reason)s
             )
+        """, {
+            "conversation_id": None, "answer": None, "history_sent": None, "history_dropped_reason": None,
+            **record,
+            **{key: (usage.get("final") or {}).get(key)
+               for key in ("input_tokens", "output_tokens", "total_tokens")},
+            "token_usage": Jsonb(usage),
+        })
 
 
-def write_sqlite_log(record: Dict[str, Any]) -> None:
-    usage = record.get("token_usage", {}).get("final") or {}
-    values = {
-        "timestamp": record.get("timestamp") or datetime.now(timezone.utc).isoformat(),
-        "user_question": record.get("user_question", ""),
-        "primary_model": record["primary_model"],
-        "fallback_model": record["fallback_model"],
-        "used_model": record.get("used_model"),
-        "primary_success": int(record.get("primary_success", False)),
-        "fallback_triggered": int(record.get("fallback_triggered", False)),
-        "fallback_success": int(record.get("fallback_success", False)),
-        "error_type": record.get("error_type"),
-        "error_message": record.get("error_message"),
-        "final_status": record["final_status"],
-        "primary_latency_ms": record.get("primary_latency_ms"),
-        "fallback_latency_ms": record.get("fallback_latency_ms"),
-        "total_latency_ms": record["total_latency_ms"],
-        "input_tokens": usage.get("input_tokens"),
-        "output_tokens": usage.get("output_tokens"),
-        "total_tokens": usage.get("total_tokens"),
-        "needs_human": int(record.get("needs_human", False)),
-        "reason": record.get("reason"),
-        "route": record.get("route"),
-        "history_count": record.get("history_count", 0),
-        "history_sha256": record.get("history_sha256"),
-    }
-    with closing(get_connection()) as connection:
-        with connection:
-            connection.execute(
-                """
-                INSERT INTO chat_logs (
-                    timestamp, user_question, primary_model, fallback_model, used_model,
-                    primary_success, fallback_triggered, fallback_success, error_type,
-                    error_message, final_status, primary_latency_ms, fallback_latency_ms,
-                    total_latency_ms, input_tokens, output_tokens, total_tokens,
-                    needs_human, reason, route, history_count, history_sha256
-                ) VALUES (
-                    :timestamp, :user_question, :primary_model, :fallback_model, :used_model,
-                    :primary_success, :fallback_triggered, :fallback_success, :error_type,
-                    :error_message, :final_status, :primary_latency_ms, :fallback_latency_ms,
-                    :total_latency_ms, :input_tokens, :output_tokens, :total_tokens,
-                    :needs_human, :reason, :route, :history_count, :history_sha256
-                )
-                """,
-                values,
-            )
+def get_telemetry() -> dict:
+    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    month = today.replace(day=1)
+    next_month = (month + timedelta(days=32)).replace(day=1)
+    result = {}
+    with connection() as conn:
+        totals = conn.execute("""
+            SELECT count(*) AS total_requests,
+                   count(*) FILTER (WHERE fallback_triggered) AS fallback_used_count
+            FROM chat_requests
+        """).fetchone()
+        result.update(totals)
+        for period, start, end in (("today", today, today + timedelta(days=1)),
+                                   ("month", month, next_month)):
+            row = conn.execute("""
+                SELECT count(*) AS requests, coalesce(sum(input_tokens), 0) AS input_tokens,
+                       coalesce(sum(output_tokens), 0) AS output_tokens,
+                       coalesce(sum(total_tokens), 0) AS total_tokens
+                FROM chat_requests WHERE timestamp >= %s AND timestamp < %s
+            """, (start, end)).fetchone()
+            result.update({f"{period}_{key}": value for key, value in row.items()})
+        result["fallback_error_reasons"] = conn.execute("""
+            SELECT error_type, count(*) AS count FROM chat_requests
+            WHERE fallback_triggered AND error_type IS NOT NULL
+            GROUP BY error_type ORDER BY count DESC, error_type
+        """).fetchall()
+    count = totals["total_requests"]
+    result["fallback_rate"] = round(totals["fallback_used_count"] * 100 / count, 2) if count else 0.0
+    return result
 
 
-def get_telemetry() -> Dict[str, Any]:
-    now = datetime.now(timezone.utc)
-    today_prefix = now.strftime("%Y-%m-%d")
-    month_prefix = now.strftime("%Y-%m")
-    with closing(get_connection()) as connection:
-        totals = connection.execute(
-            """
-            SELECT
-                COUNT(*) AS total_requests,
-                COALESCE(SUM(fallback_triggered), 0) AS fallback_used_count
-            FROM chat_logs
-            """
-        ).fetchone()
-        today = connection.execute(
-            """
-            SELECT
-                COUNT(*) AS requests,
-                COALESCE(SUM(input_tokens), 0) AS input_tokens,
-                COALESCE(SUM(output_tokens), 0) AS output_tokens,
-                COALESCE(SUM(total_tokens), 0) AS total_tokens
-            FROM chat_logs
-            WHERE timestamp LIKE ?
-            """,
-            (f"{today_prefix}%",),
-        ).fetchone()
-        month = connection.execute(
-            """
-            SELECT
-                COUNT(*) AS requests,
-                COALESCE(SUM(input_tokens), 0) AS input_tokens,
-                COALESCE(SUM(output_tokens), 0) AS output_tokens,
-                COALESCE(SUM(total_tokens), 0) AS total_tokens
-            FROM chat_logs
-            WHERE timestamp LIKE ?
-            """,
-            (f"{month_prefix}%",),
-        ).fetchone()
-        reasons = connection.execute(
-            """
-            SELECT error_type, COUNT(*) AS count
-            FROM chat_logs
-            WHERE fallback_triggered = 1 AND error_type IS NOT NULL
-            GROUP BY error_type
-            ORDER BY count DESC, error_type
-            """
-        ).fetchall()
-
-    total_requests = totals["total_requests"]
-    fallback_count = totals["fallback_used_count"]
-    return {
-        "today_input_tokens": today["input_tokens"],
-        "today_output_tokens": today["output_tokens"],
-        "today_total_tokens": today["total_tokens"],
-        "month_input_tokens": month["input_tokens"],
-        "month_output_tokens": month["output_tokens"],
-        "month_total_tokens": month["total_tokens"],
-        "total_requests": total_requests,
-        "today_requests": today["requests"],
-        "month_requests": month["requests"],
-        "fallback_used_count": fallback_count,
-        "fallback_rate": round((fallback_count / total_requests * 100), 2)
-        if total_requests
-        else 0.0,
-        "fallback_error_reasons": [
-            {"error_type": row["error_type"], "count": row["count"]} for row in reasons
-        ],
-    }
-
-
-def get_error_logs(limit: int) -> list[Dict[str, Any]]:
-    with closing(get_connection()) as connection:
-        rows = connection.execute(
-            """
-            SELECT
-                timestamp, user_question, primary_model, fallback_model, used_model,
-                primary_success, fallback_triggered, fallback_success, error_type,
-                final_status, total_latency_ms, total_tokens, needs_human, reason,
-                history_count, history_sha256
-            FROM chat_logs
-            ORDER BY timestamp DESC, id DESC
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
-    return [dict(row) for row in rows]
+def get_error_logs(limit: int) -> list[dict]:
+    with connection() as conn:
+        return conn.execute("""
+            SELECT timestamp, conversation_id, user_question, answer, primary_model, fallback_model,
+                   used_model, primary_success, fallback_triggered, fallback_success, error_type,
+                   final_status, total_latency_ms, total_tokens, needs_human, reason,
+                   history_count, history_sha256
+            FROM chat_requests ORDER BY timestamp DESC, id DESC LIMIT %s
+        """, (limit,)).fetchall()

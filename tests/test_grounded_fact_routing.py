@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 import app
+import storage
 
 
 class GroundedFactRoutingTests(unittest.TestCase):
@@ -37,9 +38,10 @@ class GroundedFactRoutingTests(unittest.TestCase):
                     app.detect_escalation(question), "human_escalation"
                 )
 
+    @patch("app.load_settings", return_value=storage.DEFAULT_SETTINGS)
     @patch("app.call_openai_model")
     @patch("app.persist_chat_log")
-    def test_refund_requests_override_sales_replies(self, _log, model):
+    def test_refund_requests_override_sales_replies(self, _log, model, _settings):
         for question in (
             "I’m a gym owner. Can I get a refund?",
             "I’m a gym owner. Can I get a refund for my gym?",

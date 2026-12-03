@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 import app
 import storage
+from tests.database import temporary_database
 
 
 WP_ROUTES = (("/wp-chat", "message"), ("/wp-chat-compatible", "query"))
@@ -14,6 +15,7 @@ WP_ROUTES = (("/wp-chat", "message"), ("/wp-chat-compatible", "query"))
 
 class OutageSignalTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(temporary_database())
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.brief = Path(directory) / "brief.txt"
         self.brief.write_text("Approved course information.", encoding="utf-8")
