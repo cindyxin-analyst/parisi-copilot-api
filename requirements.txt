@@ -1,4 +1,6 @@
 fastapi==0.165.0
+# FastAPI 0.165.0 passes three positional arguments to the OpenTelemetry logger.
+opentelemetry-api==1.45.3
 uvicorn[standard]==0.55.0
 openai==3.62.2
 python-dotenv==1.2.4
