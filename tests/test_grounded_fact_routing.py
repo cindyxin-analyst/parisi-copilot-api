@@ -152,7 +152,7 @@ class WebsiteRegressionResponseTests(unittest.TestCase):
             "hands-on",
             "Parisi Certified Speed Coach",
             "upon successful completion",
-            "anatomyofspeed.com",
+            "[HERE](https://anatomyofspeed.com/contact)",
         ):
             self.assertIn(term, answer)
         for unsupported in ("guaranteed certification", "revenue", "guaranteed performance"):

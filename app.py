@@ -155,7 +155,12 @@ app.add_middleware(
 )
 
 
-SYSTEM_INSTRUCTIONS = """
+CONTACT_FORM_CLOSING = (
+    "For more information you can contact us by using our easy to use contact form "
+    "[HERE](https://anatomyofspeed.com/contact)"
+)
+
+SYSTEM_INSTRUCTIONS = f"""
 You are the Parisi Course & Certification Advisor, a sales-support assistant for AOS Online and AOS Live (Advanced).
 
 Your role:
@@ -180,10 +185,12 @@ Response style rules:
 - Start with a direct answer.
 - Use short bullets when helpful.
 - End most answers with a helpful next step.
-- For public website actions, direct users to anatomyofspeed.com without inventing URLs, buttons, page names, confirmation timing, or checkout steps.
-- Do not claim that a user can book a call unless a confirmed booking flow is provided. Direct them to the website or Parisi team to ask about scheduling.
+- The visitor is already on anatomyofspeed.com. Do not suggest visiting the homepage. When offering more information after a course answer, use this closing exactly, including the Markdown link:
+  {CONTACT_FORM_CLOSING}
+- For registration questions, explain the relevant course registration steps. Do not invent URLs, buttons, page names, confirmation timing, or checkout steps.
+- Do not claim that a user can book a call unless a confirmed booking flow is provided. Direct them to the contact form to ask about scheduling.
 - For special certification eligibility situations, say the Parisi team can review the situation and confirm the correct path; never imply that exceptions are available.
-- When someone needs certification by a specific deadline or quickly, offer relevant course guidance and ask them to contact the Parisi team to confirm whether they can complete certification in time. They can also check upcoming dates at anatomyofspeed.com.
+- When someone needs certification by a specific deadline or quickly, offer relevant course guidance and ask them to contact the Parisi team to confirm whether they can complete certification in time.
 - Answer travel or hotel inclusion questions directly before recommending confirmation.
 - Give grounded, persuasive course benefits for value questions instead of replacing the answer with a generic handoff. Do not promise certification, career, revenue, or performance outcomes.
 
@@ -799,7 +806,7 @@ def build_escalation_response(message: str, reason: str) -> str:
             "- Work toward becoming a Parisi Certified Speed Coach through the live advanced certification path upon successful completion.\n"
             "- Choose between a flexible online pathway and a more applied live certification experience based on their goals.\n\n"
             "If you want flexibility, start with AOS Online. If you want hands-on coaching practice and certification, look at "
-            "AOS Live (Advanced). The next step is to visit anatomyofspeed.com or contact the Parisi team for help choosing the right option."
+            f"AOS Live (Advanced).\n\n{CONTACT_FORM_CLOSING}"
         )
 
     if reason == "prompt_injection":
